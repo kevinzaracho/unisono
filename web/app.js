@@ -9,6 +9,8 @@
 
 import { Analyzer } from './analizador.js';
 import { calibrate } from './calibracion.js';
+import { LightShow } from './luces.js';
+import { Rhythm } from './ritmo.js';
 
 const $ = (id) => document.getElementById(id);
 const NET_HEADER = 48;
@@ -97,15 +99,19 @@ class ClockSync {
 // ---------------------------------------------------------------------------
 // Cuándo sale por el parlante cada instante del AudioContext.
 //
-// Los navegadores reportan esta relación con bastante ruido (algunos la
-// actualizan a los saltos, en diente de sierra), así que se usa el promedio
-// robusto de los últimos 20 s. La deriva real entre la placa y el reloj de
-// la compu es de pocas ppm: la absorbe el control del reproductor.
+// Los navegadores reportan esta relación con ruido, así que se ajusta una
+// recta robusta sobre los últimos 20 s y se la evalúa en la lectura más
+// nueva (así una deriva de la placa no deja un error fijo). Si las lecturas
+// se apartan de golpe (se pausó el contexto, se cambió la salida a unos
+// auriculares Bluetooth), se descarta la historia vieja.
 
 class OutputClock {
   constructor() {
     this.pts = [];
-    this.offset = 0;
+    this.x0 = 0;
+    this.a = 0; // perf − ctx = a + b·(ctx − x0)
+    this.b = 0;
+    this.jumps = 0;
     this.ready = false;
     this.latencyMs = 0;
   }
@@ -122,21 +128,44 @@ class OutputClock {
       p = performance.now() + ((ctx.outputLatency || 0) + (ctx.baseLatency || 0)) * 1000;
     }
     const last = this.pts[this.pts.length - 1];
-    if (last && c <= last.c) return; // sin novedades
-    this.pts.push({ c, d: p - c });
-    while (this.pts.length && c - this.pts[0].c > 20000) this.pts.shift();
-    const ds = this.pts.map((q) => q.d);
-    const med = median(ds);
-    const mad = median(ds.map((d) => Math.abs(d - med)));
-    const keep = ds.filter((d) => Math.abs(d - med) <= 4 * mad + 0.5);
-    this.offset = keep.reduce((a, b) => a + b, 0) / keep.length;
+    if (last && c <= last.x) return; // sin novedades
+    const d = p - c;
+    if (this.ready && Math.abs(d - this.delta(c)) > 2) {
+      if (++this.jumps >= 4) {
+        this.pts = this.pts.slice(-3);
+        this.jumps = 0;
+      }
+    } else {
+      this.jumps = 0;
+    }
+    this.pts.push({ x: c, y: d });
+    while (this.pts.length && c - this.pts[0].x > 20000) this.pts.shift();
+    const span = c - this.pts[0].x;
+    if (this.pts.length >= 10 && span > 8000) {
+      const line = robustLine(this.pts);
+      this.x0 = line.x0;
+      this.a = line.y0;
+      this.b = Math.max(-2e-4, Math.min(2e-4, line.b));
+    } else {
+      const ys = this.pts.map((q) => q.y);
+      const med = median(ys);
+      const mad = median(ys.map((y) => Math.abs(y - med)));
+      const keep = ys.filter((y) => Math.abs(y - med) <= 4 * mad + 0.5);
+      this.x0 = c;
+      this.a = keep.reduce((u, v) => u + v, 0) / keep.length;
+      this.b = 0;
+    }
     this.ready = this.pts.length >= 5;
     // Cuánto falta para que suene lo que se está procesando ahora.
     this.latencyMs = this.perf(ctx.currentTime * 1000) - performance.now();
   }
 
+  delta(ctxMs) {
+    return this.a + this.b * (ctxMs - this.x0);
+  }
+
   perf(ctxMs) {
-    return ctxMs + this.offset;
+    return ctxMs + this.delta(ctxMs);
   }
 }
 
@@ -214,8 +243,15 @@ class NackTracker {
       return;
     }
     if (this.missing.delete(h.seq)) this.recovered++;
+    const now = performance.now();
+    // Sin reproductor nadie consume la lista: que no crezca para siempre.
+    for (const [seq, m] of this.missing) {
+      if (now - m.first > 2000 || this.missing.size > 512) {
+        this.missing.delete(seq);
+        this.lost++;
+      } else break;
+    }
     if (h.seq > this.maxSeq + 1) {
-      const now = performance.now();
       for (let s = Math.max(this.maxSeq + 1, h.seq - 300); s < h.seq; s++) {
         this.missing.set(s, { first: now, last: 0, tries: 0 });
       }
@@ -268,6 +304,9 @@ const S = {
   clock: new ClockSync(),
   out: new OutputClock(),
   nack: new NackTracker(),
+  rhythm: new Rhythm(),
+  lights: null,
+  view: 'curve',
   player: null, // estadísticas del worklet
   server: null, // último mensaje "state"
   lastDcPacket: 0,
@@ -309,14 +348,18 @@ function onBinary(buf, via) {
   if (via === 'dc') S.lastDcPacket = now;
 
   if (S.stream.epoch !== h.epoch) {
-    if (S.stream.epoch !== null && h.epoch < S.stream.epoch) return;
+    // Las épocas crecen; una "más vieja" (con vuelta de u32) es un paquete atrasado.
+    if (S.stream.epoch !== null && ((S.stream.epoch - h.epoch) >>> 0) < 1e6) return;
     S.stream.reset(h);
     S.lastMap = 0;
+    S.pending = [];
   }
   S.stream.add(h);
   S.nack.onPacket(h);
 
   const data = decode(buf, h);
+  // El detector de ritmo analiza el audio apenas llega (antes de que suene).
+  S.rhythm.push(h.s0, data, h.rate);
   const msg = {
     type: 'packet',
     epoch: h.epoch,
@@ -333,7 +376,7 @@ function onBinary(buf, via) {
     // Antes de darle play se guardan los últimos segundos, así al arrancar
     // el reproductor ya tiene lo que tiene que sonar en ese momento.
     S.pending.push(msg);
-    while (S.pending.length && h.s0 - S.pending[0].s0 > h.rate * 3) S.pending.shift();
+    while (S.pending.length > 1200 || (S.pending.length && h.s0 - S.pending[0].s0 > h.rate * 3)) S.pending.shift();
   }
   if (now - S.lastMap > 100) tick();
   else if (via === 'dc' && S.dc && S.player) sendNacks(now);
@@ -470,6 +513,8 @@ function connect() {
     const m = JSON.parse(e.data);
     if (m.type === 'welcome') {
       S.welcome = m;
+      // Puede ser otro servidor (se reinició): se acepta cualquier época.
+      S.stream.epoch = null;
       startRtc();
     } else if (m.type === 'answer') {
       S.pc && S.pc.setRemoteDescription({ type: 'answer', sdp: m.sdp }).catch(console.warn);
@@ -581,6 +626,14 @@ async function startAudio() {
     S.node = node;
     S.gain = gain;
     S.out = new OutputClock();
+    // Al volver de una pausa el reloj del contexto quedó atrás: se mide de
+    // nuevo y el reproductor se re-ancla sin contarlo como corte.
+    ctx.onstatechange = () => {
+      if (ctx.state === 'running') {
+        S.out = new OutputClock();
+        node.port.postMessage({ type: 'reanchor' });
+      }
+    };
     for (const m of S.pending) node.port.postMessage(m, m.data.map((d) => d.buffer));
     S.pending = [];
   }
@@ -590,6 +643,8 @@ async function startAudio() {
   try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
   keepAwake();
   S.analyzer.start();
+  if (S.view !== 'lights') S.analyzer.setMode(S.view);
+  S.analyzer.setPaused(S.view === 'lights');
   if ('mediaSession' in navigator) {
     navigator.mediaSession.metadata = new MediaMetadata({ title: 'Unísono', artist: 'En vivo desde Ableton' });
   }
@@ -824,16 +879,107 @@ function setupUi() {
     wsSend({ type: 'name', name: S.name || defaultName() });
   };
   for (const b of document.querySelectorAll('[data-view]')) {
-    b.onclick = () => {
-      document.querySelectorAll('[data-view]').forEach((x) => x.classList.toggle('on', x === b));
-      if (S.analyzer) S.analyzer.setMode(b.dataset.view);
-      localStorage.setItem('unisono.view', b.dataset.view);
-    };
+    b.onclick = () => setView(b.dataset.view);
   }
-  const view = localStorage.getItem('unisono.view') || 'curve';
-  document.querySelector(`[data-view="${view}"]`)?.click();
+  const strobe = $('strobe');
+  const strobeOn = localStorage.getItem('unisono.strobe') === '1';
+  strobe.classList.toggle('on', strobeOn);
+  strobe.onclick = () => {
+    const on = !strobe.classList.contains('on');
+    strobe.classList.toggle('on', on);
+    localStorage.setItem('unisono.strobe', on ? '1' : '0');
+    if (S.lights) S.lights.strobe = on;
+  };
+  $('fullscreen').onclick = toggleFullscreen;
+  setView(localStorage.getItem('unisono.view') || 'curve');
+  requestAnimationFrame(hudLoop);
   $('calibrate').onclick = runCalibration;
   if (!window.isSecureContext) showInsecure();
+}
+
+// ---------------------------------------------------------------------------
+// Luces
+
+// Muestra del stream que está sonando en el instante `perf`.
+function heardSample(perf) {
+  if (!S.clock.ready || S.stream.epoch === null) return null;
+  const serverUs = S.clock.serverMs(perf) * 1000;
+  return S.stream.sAtUs(serverUs - (S.stream.delayUs || 0) - S.trimMs * 1000);
+}
+
+// La pantalla muestra el cuadro un refresco después de dibujarlo.
+const DISPLAY_LAG_MS = 16;
+
+function lightSnapshot(now) {
+  const s = heardSample(now + DISPLAY_LAG_MS);
+  const r = S.rhythm;
+  // Sin audio reciente (o con el análisis atrás de lo que suena) no hay show.
+  if (s === null || r.newest < 0 || s > r.newest || r.newest - s > r.rate * 5) return null;
+  return r.snapshot(s);
+}
+
+function setView(view) {
+  S.view = view;
+  localStorage.setItem('unisono.view', view);
+  document.querySelectorAll('[data-view]').forEach((x) => x.classList.toggle('on', x.dataset.view === view));
+  const lights = view === 'lights';
+  $('analyzer').hidden = lights;
+  $('lights').hidden = !lights;
+  $('strobe').hidden = !lights;
+  if (lights) {
+    if (!S.lights) {
+      const hud = { bpm: $('hud-bpm'), dots: [...document.querySelectorAll('.hud-beats i')], state: $('hud-state') };
+      try {
+        S.lights = new LightShow($('lights'), hud);
+        S.lights.strobe = localStorage.getItem('unisono.strobe') === '1';
+      } catch (e) {
+        console.warn('Sin luces:', e);
+        return;
+      }
+    }
+    S.lights.start(lightSnapshot);
+  } else if (S.lights) {
+    S.lights.stop();
+  }
+  if (S.analyzer) {
+    S.analyzer.setPaused(lights);
+    if (!lights) S.analyzer.setMode(view);
+  }
+}
+
+// En la vista de espectro el HUD (BPM, compás) lo actualiza este bucle.
+function hudLoop(now) {
+  requestAnimationFrame(hudLoop);
+  if (S.view === 'lights' || now - (hudLoop.at || 0) < 80) return;
+  hudLoop.at = now;
+  const snap = lightSnapshot(now);
+  const bpm = $('hud-bpm'), state = $('hud-state');
+  bpm.textContent = snap && snap.confident ? `${snap.bpm.toFixed(snap.bpm < 100 ? 1 : 0)} BPM` : '— BPM';
+  document.querySelectorAll('.hud-beats i').forEach((d, i) =>
+    d.classList.toggle('on', !!snap && snap.confident && snap.inBar === i && snap.beatAge < 60 / Math.max(60, snap.bpm)));
+  const names = { calma: 'Calma', groove: 'Groove', subiendo: 'Subiendo', drop: 'Drop' };
+  state.textContent = snap ? names[snap.state] : '';
+  state.dataset.state = snap ? snap.state : '';
+}
+
+function toggleFullscreen() {
+  const el = $('scope');
+  const doc = document;
+  if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+    (doc.exitFullscreen || doc.webkitExitFullscreen).call(doc);
+    return;
+  }
+  if (el.classList.contains('immersive')) {
+    el.classList.remove('immersive');
+    return;
+  }
+  const req = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (req) {
+    req.call(el).catch(() => el.classList.add('immersive'));
+  } else {
+    // iPhone: sin pantalla completa para elementos; se ocupa toda la ventana.
+    el.classList.add('immersive');
+  }
 }
 
 async function runCalibration() {

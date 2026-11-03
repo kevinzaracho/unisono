@@ -11,18 +11,17 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tracing::{info, warn};
 use unisono_proto::status::UrlInfo;
-use unisono_proto::HTTP_PORT;
 
 use crate::state::Hub;
 
-pub async fn run(hub: Arc<Hub>) {
+pub async fn run(hub: Arc<Hub>, http_port: u16) {
     loop {
         let child = Command::new("cloudflared")
             .args([
                 "tunnel",
                 "--no-autoupdate",
                 "--url",
-                &format!("http://127.0.0.1:{HTTP_PORT}"),
+                &format!("http://127.0.0.1:{http_port}"),
             ])
             .stdout(Stdio::null())
             .stderr(Stdio::piped())

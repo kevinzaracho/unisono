@@ -38,6 +38,8 @@ pub fn router(state: AppState) -> Router {
         .route("/worklet.js", get(|| asset("worklet.js")))
         .route("/calibracion.js", get(|| asset("calibracion.js")))
         .route("/analizador.js", get(|| asset("analizador.js")))
+        .route("/ritmo.js", get(|| asset("ritmo.js")))
+        .route("/luces.js", get(|| asset("luces.js")))
         .route("/style.css", get(|| asset("style.css")))
         .route("/icon.svg", get(|| asset("icon.svg")))
         .route("/unisono-ca.crt", get(ca_cert))
@@ -55,6 +57,8 @@ fn embedded(name: &str) -> Option<&'static str> {
         "worklet.js" => include_str!("../../../web/worklet.js"),
         "calibracion.js" => include_str!("../../../web/calibracion.js"),
         "analizador.js" => include_str!("../../../web/analizador.js"),
+        "ritmo.js" => include_str!("../../../web/ritmo.js"),
+        "luces.js" => include_str!("../../../web/luces.js"),
         "style.css" => include_str!("../../../web/style.css"),
         "icon.svg" => include_str!("../../../web/icon.svg"),
         _ => return None,

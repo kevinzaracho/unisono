@@ -308,6 +308,10 @@ impl Worker {
             let restarted = self.model.update(info.s, info.t_ns);
             if discont || restarted {
                 self.epoch = self.epoch.wrapping_add(1);
+            }
+            // Solo un corte real de muestras invalida lo acumulado; si el que
+            // se reinició fue el modelo de tiempo, las muestras siguen sirviendo.
+            if discont {
                 self.acc.clear();
             }
             if self.acc.is_empty() {

@@ -28,14 +28,23 @@
   </div>
 
   <main>
-    <section class="scope">
+    <section class="scope" id="scope">
       <canvas id="analyzer" aria-label="Analizador de espectro"></canvas>
+      <canvas id="lights" aria-label="Luces que siguen el ritmo" hidden></canvas>
       <div class="scope-tools">
         <div class="seg" role="group" aria-label="Vista">
           <button data-view="curve" class="on">Curva</button>
           <button data-view="bars">Barras</button>
+          <button data-view="lights">Luces</button>
         </div>
+        <button id="strobe" class="chip" hidden title="Destellos blancos en los drops (como mucho uno cada dos beats). Desactivalo si te molestan las luces intermitentes.">Destellos</button>
       </div>
+      <div class="hud" aria-live="off">
+        <span id="hud-bpm" class="hud-bpm">— BPM</span>
+        <span class="hud-beats"><i></i><i></i><i></i><i></i></span>
+        <span id="hud-state" class="hud-state"></span>
+      </div>
+      <button id="fullscreen" class="fs" title="Pantalla completa" aria-label="Pantalla completa">⛶</button>
     </section>
 
     <section class="transport">

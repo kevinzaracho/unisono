@@ -101,11 +101,81 @@ main {
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
 }
 
-#analyzer {
+#analyzer, #lights {
   display: block;
   width: 100%;
   height: clamp(260px, 48vh, 560px);
-  cursor: crosshair;
+}
+#analyzer { cursor: crosshair; }
+#analyzer[hidden], #lights[hidden] { display: none; }
+
+.scope.immersive {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  border-radius: 0;
+  border: 0;
+}
+.scope.immersive #analyzer, .scope.immersive #lights,
+.scope:fullscreen #analyzer, .scope:fullscreen #lights { height: 100vh; height: 100dvh; }
+
+.chip {
+  margin-left: 8px;
+  background: rgba(10, 11, 14, 0.7);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+}
+.chip.on { color: var(--accent); border-color: rgba(242, 182, 60, 0.5); }
+
+.hud {
+  position: absolute;
+  top: 10px;
+  right: 50px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: rgba(10, 11, 14, 0.55);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(6px);
+  font-size: 12px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.hud-bpm { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; min-width: 64px; text-align: right; }
+.hud-beats { display: inline-flex; gap: 4px; }
+.hud-beats i {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: rgba(255, 255, 255, 0.15);
+  transition: background 60ms linear, box-shadow 60ms linear;
+}
+.hud-beats i:first-child { width: 9px; height: 9px; }
+.hud-beats i.on { background: var(--accent); box-shadow: 0 0 8px rgba(242, 182, 60, 0.9); }
+.hud-state { min-width: 58px; }
+.hud-state[data-state="drop"] { color: #ff6b9a; font-weight: 600; }
+.hud-state[data-state="subiendo"] { color: var(--accent); }
+.hud-state[data-state="calma"] { color: var(--blue); }
+
+.fs {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: rgba(10, 11, 14, 0.7);
+  color: var(--text);
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  backdrop-filter: blur(6px);
 }
 
 .scope-tools {
@@ -280,5 +350,6 @@ input[type="range"] { accent-color: var(--accent); }
   .play { width: 100%; }
   .volume, .who { width: 100%; }
   .volume input, .who input { flex: 1; width: auto; }
-  #analyzer { height: 260px; }
+  #analyzer, #lights { height: 260px; }
+  .hud { top: auto; bottom: 10px; right: 10px; }
 }

@@ -232,8 +232,13 @@ export class Analyzer {
     return best;
   }
 
+  setPaused(paused) {
+    this.paused = paused;
+    if (!paused) this.layout();
+  }
+
   frame(now) {
-    if (!this.bands) return;
+    if (!this.bands || this.paused) return;
     const dt = Math.min(0.1, this.last ? (now - this.last) / 1000 : 0.016);
     this.last = now;
     this.capture(now);

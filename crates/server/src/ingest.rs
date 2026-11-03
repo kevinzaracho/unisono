@@ -11,16 +11,15 @@ use unisono_proto::wire::{
     frames_per_packet, plugin_samples, NetAudioHeader, PluginHeader, CODEC_S16, KIND_AUDIO,
     KIND_HELLO, PLUGIN_HEADER_LEN,
 };
-use unisono_proto::INGEST_PORT;
 
 use crate::state::{AudioPacket, Hub};
 
 /// Si el plugin que transmite se calla más que esto, otro puede tomar su lugar.
 const SOURCE_TIMEOUT: Duration = Duration::from_secs(1);
 
-pub async fn run(hub: Arc<Hub>) -> anyhow::Result<()> {
-    let socket = UdpSocket::bind(("127.0.0.1", INGEST_PORT)).await?;
-    info!("esperando al plugin en udp://127.0.0.1:{INGEST_PORT}");
+pub async fn run(hub: Arc<Hub>, port: u16) -> anyhow::Result<()> {
+    let socket = UdpSocket::bind(("127.0.0.1", port)).await?;
+    info!("esperando al plugin en udp://127.0.0.1:{port}");
     let mut buf = vec![0u8; 65536];
     let mut packetizer = Packetizer::new(hub.codec);
     let mut tick = tokio::time::interval(Duration::from_millis(250));
@@ -120,12 +119,12 @@ pub struct Packetizer {
 
 impl Packetizer {
     pub fn new(codec: u8) -> Self {
-        // Épocas únicas entre reinicios del servidor.
+        // Épocas únicas entre reinicios del servidor (segundos desde 1970:
+        // no dan la vuelta a u32 hasta 2106).
         let epoch = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs() as u32)
-            .unwrap_or(1)
-            << 8;
+            .unwrap_or(1);
         Packetizer {
             codec,
             instance: None,
@@ -158,11 +157,11 @@ impl Packetizer {
         }
         self.last_packet = Some(now);
 
-        let new_timeline = self.instance != Some(h.instance)
-            || self.plugin_epoch != h.epoch
-            || self.channels != h.channels
-            || self.sample_rate != h.sample_rate
-            || self.next_s != Some(h.s0);
+        let continuous = self.instance == Some(h.instance)
+            && self.channels == h.channels
+            && self.sample_rate == h.sample_rate
+            && self.next_s == Some(h.s0);
+        let new_timeline = !continuous || self.plugin_epoch != h.epoch;
         if new_timeline {
             let reason = if self.instance != Some(h.instance) {
                 "plugin nuevo"
@@ -180,7 +179,11 @@ impl Packetizer {
             self.sample_rate = h.sample_rate.max(1);
             self.epoch = self.epoch.wrapping_add(1);
             self.seq = 0;
-            self.acc.clear();
+            // Si solo cambió el reloj del plugin y las muestras siguen de
+            // largo, lo acumulado sirve (si no, quedaría un hueco).
+            if !continuous {
+                self.acc.clear();
+            }
         }
         if self.acc.is_empty() {
             self.acc_s0 = h.s0;

@@ -103,6 +103,7 @@ class UnisonoPlayer extends AudioWorkletProcessor {
     if (m.type === 'packet') this.onPacket(m);
     else if (m.type === 'map') this.map = m;
     else if (m.type === 'reset') this.resetEpoch(null);
+    else if (m.type === 'reanchor') this.playing = false;
   }
 
   resetEpoch(epoch) {
@@ -133,6 +134,8 @@ class UnisonoPlayer extends AudioWorkletProcessor {
     for (let i = 0; i < n; i++) {
       const s = s0 + i;
       const idx = s & MASK;
+      // Un paquete muy atrasado no pisa audio más nuevo que ya está en el buffer.
+      if (this.stamp[idx] > s) continue;
       this.ch0[idx] = a[i];
       this.ch1[idx] = b[i];
       this.stamp[idx] = s;

@@ -31,9 +31,12 @@ fn main() {
     let mut source = None;
     let mut delay: Option<f32> = None;
     let mut sample_rate = 48000.0;
+    let mut port = INGEST_PORT;
+    let mut arrangement = false;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--clicks" => source = Some(Source::Clicks),
+            "--tema" => arrangement = true,
             "--wav" => {
                 let path = args.next().expect("falta el archivo");
                 let (sr, data) = read_wav(&path).unwrap_or_else(|e| {
@@ -44,11 +47,16 @@ fn main() {
                 source = Some(Source::Wav { data, pos: 0 });
             }
             "--delay" => delay = args.next().and_then(|v| v.parse().ok()),
+            "--puerto" => port = args.next().and_then(|v| v.parse().ok()).unwrap_or(INGEST_PORT),
             "--sr" => sample_rate = args.next().and_then(|v| v.parse().ok()).unwrap_or(48000.0),
             _ => eprintln!("opción desconocida: {a}"),
         }
     }
-    let mut source = source.unwrap_or_else(|| Source::Music(Synth::new(sample_rate)));
+    let mut source = source.unwrap_or_else(|| {
+        let mut synth = Synth::new(sample_rate);
+        synth.arrangement = arrangement;
+        Source::Music(synth)
+    });
 
     let shared = Arc::new(SenderShared::default());
     shared.auto.store(delay.is_none(), Ordering::Relaxed);
@@ -58,7 +66,7 @@ fn main() {
             sample_rate,
             channels: 2,
             instance,
-            server: ([127, 0, 0, 1], INGEST_PORT).into(),
+            server: ([127, 0, 0, 1], port).into(),
             query_output_latency: false,
         },
         shared.clone(),
@@ -71,7 +79,7 @@ fn main() {
     unsafe {
         libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0);
     }
-    println!("fuente de prueba: {sample_rate} Hz estéreo → udp://127.0.0.1:{INGEST_PORT}");
+    println!("fuente de prueba: {sample_rate} Hz estéreo → udp://127.0.0.1:{port}");
     let start = Instant::now();
     let mut s: u64 = 0;
     let mut left = vec![0f32; BLOCK];
@@ -163,10 +171,14 @@ fn click(n: u64, sr: f64, hz: f64) -> f32 {
     (0.5 * w * (TAU * hz * k as f64 / sr).sin()) as f32
 }
 
-/// Música sintética: acordes, bajo, bombo y hi-hat a 112 BPM.
+/// Música sintética: acordes, bajo, bombo y hi-hat a 112 BPM. Con
+/// `arrangement`, un tema con secciones: intro (8 compases, solo acordes),
+/// subida (8, hi-hats cada vez más seguidos y un ruido que sube), drop (16,
+/// todo) y break (8, acordes y bajo).
 struct Synth {
     sr: f64,
     n: u64,
+    arrangement: bool,
     phases: [f64; 8],
     lp: [f64; 2],
     noise: u64,
@@ -177,6 +189,7 @@ impl Synth {
         Synth {
             sr,
             n: 0,
+            arrangement: false,
             phases: [0.0; 8],
             lp: [0.0; 2],
             noise: 0x1234_5678_9abc_def1,
@@ -230,8 +243,28 @@ impl Synth {
         self.lp[1] = w - self.lp[1] * 0.2;
         let hat = self.lp[1] * (-off * 40.0).exp() * 0.12;
 
-        let l = pad * 1.05 + bass + kick + hat * 0.7;
-        let r = pad * 0.95 + bass + kick + hat * 1.1;
+        // Secciones del tema (en compases): 0–8 intro, 8–16 subida, 16–32 drop, 32–40 break.
+        let (mut g_pad, mut g_bass, mut g_kick, mut g_hat, mut riser) = (1.0, 1.0, 1.0, 1.0, 0.0);
+        let mut hat = hat;
+        if self.arrangement {
+            let bar_f = (pos / 4.0) % 40.0;
+            if bar_f < 8.0 {
+                (g_pad, g_bass, g_kick, g_hat) = (0.7, 0.0, 0.0, 0.0);
+            } else if bar_f < 16.0 {
+                // Subida: sin bombo ni bajo, hi-hats cada vez más seguidos
+                // (corcheas, semicorcheas, fusas) y un ruido que crece.
+                let k = (bar_f - 8.0) / 8.0;
+                let div = if k < 0.5 { 2.0 } else if k < 0.85 { 4.0 } else { 8.0 };
+                let sub = (pos * div).fract() / div * beat;
+                hat = self.lp[1] * (-sub * 60.0).exp() * 0.12;
+                (g_pad, g_bass, g_kick, g_hat) = (0.8, 0.0, 0.0, 0.6 + k);
+                riser = self.white() * k * k * 0.2;
+            } else if bar_f >= 32.0 {
+                (g_pad, g_kick, g_hat) = (0.8, 0.0, 0.0);
+            }
+        }
+        let l = pad * 1.05 * g_pad + bass * g_bass + kick * g_kick + hat * 0.7 * g_hat + riser;
+        let r = pad * 0.95 * g_pad + bass * g_bass + kick * g_kick + hat * 1.1 * g_hat + riser;
         (l.clamp(-1.0, 1.0) as f32, r.clamp(-1.0, 1.0) as f32)
     }
 }

@@ -2,23 +2,22 @@
 //!
 //! Ableton llama a `process()` con cierto jitter (y a veces en ráfagas), así
 //! que la hora de cada llamada no sirve tal cual para estampar el audio. Este
-//! modelo ajusta una recta `t = a + b·s` sobre los últimos segundos: la
-//! pendiente sale de una regresión (mide la velocidad real del reloj de la
-//! placa de audio contra el reloj de la compu) y la ordenada sale de la
-//! envolvente inferior de los puntos, porque las llamadas solo pueden llegar
-//! tarde, nunca antes de que la placa pida el bloque.
+//! modelo ajusta una recta `t = a + b·s` a la *envolvente inferior* de los
+//! últimos 30 s: de cada segundo se toma la llamada más temprana, porque las
+//! llamadas solo pueden llegar tarde, nunca antes de que la placa pida el
+//! bloque. En el Master, `process()` corre después de todos los tracks, así
+//! que una parte pesada del tema las atrasa a todas; tomando un percentil
+//! bajo de esos mínimos sobre toda la ventana, eso no corre la hora.
 
 use std::collections::VecDeque;
 
-/// Ventana para la pendiente: larga, para que el jitter se promedie.
+/// Ventana del ajuste.
 const WINDOW_S: f64 = 30.0;
-/// Ventana para la ordenada: corta, para seguir rápido un corrimiento.
-const ENVELOPE_WINDOW_S: f64 = 3.0;
 const REFIT_S: f64 = 0.1;
 const REBASE_S: f64 = 60.0;
 /// Un salto mayor que esto contra lo predicho = la línea de tiempo se cortó.
 const RESET_NS: f64 = 40e6;
-/// Percentil de los residuos que se toma como "a tiempo".
+/// Percentil de los mínimos por segundo que se toma como "a tiempo".
 const ENVELOPE_PCT: f64 = 0.1;
 
 pub struct TimeModel {
@@ -118,44 +117,54 @@ impl TimeModel {
         if n < 8 {
             return;
         }
-        let span = self.points.back().unwrap().0 - self.points.front().unwrap().0;
-        // Con menos de un segundo de datos la pendiente es ruido: se queda la
-        // nominal y solo se ajusta la ordenada.
-        let mut b = self.nominal_ns;
-        if span * self.nominal_ns > 1e9 {
-            let (mut sx, mut sy) = (0.0, 0.0);
-            for &(x, y) in &self.points {
-                sx += x;
-                sy += y;
+        let nominal = self.nominal_ns;
+        let sec = 1e9 / nominal; // muestras por segundo
+        let first = self.points.front().unwrap().0;
+        // Envolvente inferior: de cada segundo, el punto más temprano
+        // (comparado contra la recta nominal).
+        self.residuals.clear();
+        let mut env: Vec<(f64, f64)> = Vec::with_capacity(32);
+        let mut bucket = 0i64;
+        let mut best: Option<(f64, f64)> = None;
+        for &(x, y) in &self.points {
+            let k = ((x - first) / sec) as i64;
+            if k != bucket {
+                env.extend(best.take());
+                bucket = k;
             }
-            let (mx, my) = (sx / n as f64, sy / n as f64);
-            let (mut sxx, mut sxy) = (0.0, 0.0);
-            for &(x, y) in &self.points {
-                sxx += (x - mx) * (x - mx);
-                sxy += (x - mx) * (y - my);
+            if best.is_none_or(|(bx, by)| y - nominal * x < by - nominal * bx) {
+                best = Some((x, y));
             }
+        }
+        env.extend(best);
+
+        // Pendiente: regresión sobre los mínimos, dos pasadas: la segunda sin
+        // los segundos que quedaron muy por encima (partes pesadas del tema),
+        // que si no inclinan la recta. Con pocos segundos, la nominal.
+        let mut b = nominal;
+        let mut use_pts = env.clone();
+        for _ in 0..2 {
+            if use_pts.len() < 4 {
+                break;
+            }
+            let m = use_pts.len() as f64;
+            let mx = use_pts.iter().map(|p| p.0).sum::<f64>() / m;
+            let my = use_pts.iter().map(|p| p.1).sum::<f64>() / m;
+            let sxx: f64 = use_pts.iter().map(|p| (p.0 - mx) * (p.0 - mx)).sum();
+            let sxy: f64 = use_pts.iter().map(|p| (p.0 - mx) * (p.1 - my)).sum();
             if sxx > 0.0 {
                 let fitted = sxy / sxx;
                 // Una placa real no se va más de un 0,2 % del nominal.
-                if (fitted / self.nominal_ns - 1.0).abs() < 2e-3 {
+                if (fitted / nominal - 1.0).abs() < 2e-3 {
                     b = fitted;
                 }
             }
+            let floor = percentile(env.iter().map(|&(x, y)| y - b * x).collect(), ENVELOPE_PCT);
+            use_pts = env.iter().copied().filter(|&(x, y)| y - b * x < floor + 1e6).collect();
         }
-        let last_x = self.points.back().unwrap().0;
-        let recent = ENVELOPE_WINDOW_S * 1e9 / self.nominal_ns;
-        self.residuals.clear();
-        for &(x, y) in self.points.iter().rev() {
-            if x < last_x - recent {
-                break;
-            }
-            self.residuals.push(y - b * x);
-        }
-        let k = ((self.residuals.len() as f64 - 1.0) * ENVELOPE_PCT) as usize;
-        let (_, a, _) = self
-            .residuals
-            .select_nth_unstable_by(k, |p, q| p.partial_cmp(q).unwrap());
-        self.a = *a;
+        // Ordenada: percentil bajo de los mínimos por segundo.
+        self.residuals.extend(env.iter().map(|&(x, y)| y - b * x));
+        self.a = percentile(std::mem::take(&mut self.residuals), ENVELOPE_PCT);
         self.b = b;
     }
 
@@ -172,6 +181,15 @@ impl TimeModel {
             p.1 -= dy_int;
         }
     }
+}
+
+fn percentile(mut v: Vec<f64>, pct: f64) -> f64 {
+    if v.is_empty() {
+        return 0.0;
+    }
+    let k = ((v.len() as f64 - 1.0) * pct) as usize;
+    let (_, x, _) = v.select_nth_unstable_by(k, |p, q| p.partial_cmp(q).unwrap());
+    *x
 }
 
 #[cfg(test)]
@@ -199,6 +217,31 @@ mod tests {
         let err_us = (m.time_of(s) as f64 - ideal) / 1000.0;
         assert!(err_us.abs() < 300.0, "error {err_us} µs");
         assert!((m.drift_ppm() - 40.0).abs() < 5.0, "drift {}", m.drift_ppm());
+    }
+
+    /// Una parte pesada del tema (las llamadas llegan 3–5 ms tarde durante
+    /// 10 s) no tiene que correr la hora.
+    #[test]
+    fn heavy_section_does_not_shift_time() {
+        let sr = 48000.0;
+        let ns = 1e9 / sr;
+        let mut m = TimeModel::new(sr);
+        let mut seed = 3u32;
+        let mut s = 0u64;
+        let mut worst = 0f64;
+        for i in 0..(sr as u64 * 40 / 256) {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let u = (seed >> 8) as f64 / (1u32 << 24) as f64;
+            let t_s = i as f64 * 256.0 / sr;
+            let late = if (25.0..35.0).contains(&t_s) { 3e6 + u * 2e6 } else { 0.2e6 + u * 0.8e6 };
+            let ideal = 1e9 + s as f64 * ns;
+            m.update(s, (ideal + late) as u64);
+            if t_s > 10.0 {
+                worst = worst.max((m.time_of(s) as f64 - ideal).abs());
+            }
+            s += 256;
+        }
+        assert!(worst < 1.0e6, "se corrió {:.2} ms", worst / 1e6);
     }
 
     #[test]

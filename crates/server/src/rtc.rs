@@ -21,7 +21,6 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use tracing::{debug, info, warn};
 use unisono_proto::clock::{now_ns, now_us};
 use unisono_proto::wire::{pong, read_nack, read_ping, FLAG_RETX};
-use unisono_proto::RTC_PORT;
 
 use crate::state::{AudioPacket, Hub};
 use crate::stun;
@@ -89,11 +88,12 @@ pub async fn run(
     mut commands: mpsc::UnboundedReceiver<RtcCmd>,
     ips: Vec<Ipv4Addr>,
     stun_servers: Vec<String>,
+    port: u16,
 ) {
     let (dg_tx, mut dg_rx) = mpsc::channel::<Datagram>(8192);
     let mut sockets = Vec::new();
     for ip in ips {
-        let sock = match UdpSocket::bind((ip, RTC_PORT)).await {
+        let sock = match UdpSocket::bind((ip, port)).await {
             Ok(s) => s,
             Err(_) => match UdpSocket::bind((ip, 0)).await {
                 Ok(s) => s,

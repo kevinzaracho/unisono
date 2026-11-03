@@ -18,19 +18,36 @@ use std::sync::Arc;
 use tracing::{error, info};
 use unisono_proto::status::UrlInfo;
 use unisono_proto::wire::{CODEC_S16, CODEC_S24};
-use unisono_proto::{HTTPS_PORT, HTTP_PORT};
+use unisono_proto::{HTTPS_PORT, HTTP_PORT, INGEST_PORT, RTC_PORT};
 
 const STUN_SERVERS: [&str; 2] = ["stun.l.google.com:19302", "stun.cloudflare.com:3478"];
 
 struct Args {
     codec: u8,
     tunnel: bool,
+    ports: Ports,
+}
+
+/// Puertos: HTTP, HTTPS, UDP del plugin y UDP de WebRTC (consecutivos si se
+/// pide otra base con `--puertos`, por ejemplo para una copia de prueba).
+#[derive(Clone, Copy)]
+struct Ports {
+    http: u16,
+    https: u16,
+    ingest: u16,
+    rtc: u16,
 }
 
 fn parse_args() -> Args {
     let mut args = Args {
         codec: CODEC_S24,
         tunnel: false,
+        ports: Ports {
+            http: HTTP_PORT,
+            https: HTTPS_PORT,
+            ingest: INGEST_PORT,
+            rtc: RTC_PORT,
+        },
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -43,11 +60,22 @@ fn parse_args() -> Args {
                 }
             }
             "--tunel" | "--tunnel" | "--internet" => args.tunnel = true,
+            "--puertos" => {
+                if let Some(base) = it.next().and_then(|v| v.parse::<u16>().ok()) {
+                    args.ports = Ports {
+                        http: base,
+                        https: base + 1,
+                        ingest: base + 2,
+                        rtc: base + 3,
+                    };
+                }
+            }
             "-h" | "--help" | "--ayuda" => {
                 println!(
                     "unisono-servidor [--tunel] [--16]\n\n  \
                      --tunel   publica la página por internet con cloudflared\n  \
-                     --16      manda 16 bits en vez de 24 (la mitad de ancho de banda)"
+                     --16      manda 16 bits en vez de 24 (la mitad de ancho de banda)\n  \
+                     --puertos N  usa N (HTTP), N+1 (HTTPS), N+2 (plugin) y N+3 (WebRTC)"
                 );
                 std::process::exit(0);
             }
@@ -150,18 +178,18 @@ async fn run() -> anyhow::Result<()> {
         if let Some(ip) = ips.first() {
             urls.push(UrlInfo {
                 label: "Wifi".into(),
-                url: format!("https://{ip}:{HTTPS_PORT}"),
+                url: format!("https://{ip}:{}", args.ports.https),
             });
         }
         if let Some(name) = &bonjour {
             urls.push(UrlInfo {
                 label: "Wifi (nombre)".into(),
-                url: format!("https://{name}:{HTTPS_PORT}"),
+                url: format!("https://{name}:{}", args.ports.https),
             });
         }
         urls.push(UrlInfo {
             label: "Esta compu".into(),
-            url: format!("http://localhost:{HTTP_PORT}"),
+            url: format!("http://localhost:{}", args.ports.http),
         });
     }
 
@@ -170,11 +198,12 @@ async fn run() -> anyhow::Result<()> {
         rtc_rx,
         ips.clone(),
         STUN_SERVERS.iter().map(|s| s.to_string()).collect(),
+        args.ports.rtc,
     ));
     {
         let hub = hub.clone();
         tokio::spawn(async move {
-            if let Err(e) = ingest::run(hub).await {
+            if let Err(e) = ingest::run(hub, args.ports.ingest).await {
                 error!("no pude abrir el puerto del plugin: {e} (¿ya hay otro servidor abierto?)");
                 std::process::exit(1);
             }
@@ -185,8 +214,8 @@ async fn run() -> anyhow::Result<()> {
         hub: hub.clone(),
         ca_pem: Arc::new(certs.ca_pem.clone()),
     });
-    let http_addr = SocketAddr::from(([0, 0, 0, 0], HTTP_PORT));
-    let https_addr = SocketAddr::from(([0, 0, 0, 0], HTTPS_PORT));
+    let http_addr = SocketAddr::from(([0, 0, 0, 0], args.ports.http));
+    let https_addr = SocketAddr::from(([0, 0, 0, 0], args.ports.https));
     let tls_config = axum_server::tls_rustls::RustlsConfig::from_pem(
         certs.cert_pem.into_bytes(),
         certs.key_pem.into_bytes(),
@@ -199,7 +228,7 @@ async fn run() -> anyhow::Result<()> {
         .serve(app.into_make_service_with_connect_info::<SocketAddr>());
 
     if args.tunnel {
-        tokio::spawn(tunnel::run(hub.clone()));
+        tokio::spawn(tunnel::run(hub.clone(), args.ports.http));
     }
 
     println!();

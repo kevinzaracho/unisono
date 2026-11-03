@@ -90,6 +90,35 @@ retrasado). Si hay dos Unísono transmitiendo, se escucha el primero.
 - **Ajuste fino**: ±1 / ±10 ms o el slider. «Calibrar con el micrófono» lo
   hace sola.
 
+## Luces
+
+En la página, **Luces** (al lado de Curva y Barras) muestra un show que sigue
+el ritmo de lo que está sonando. Funciona aunque esa compu no esté
+reproduciendo (por ejemplo, para mirarlo mientras escuchás desde Ableton) y
+con ⛶ ocupa toda la pantalla (en el celu, toda la ventana: dejalo apoyado y
+es una lámpara).
+
+- **Tempo y compás**: arriba a la derecha, BPM y los 4 tiempos del compás.
+- **Bombo** → late el núcleo y los haces; **caja/palmas** → un barrido de
+  luz; **hi-hats** → chispas; cada **beat** abre una onda.
+- **Estados**: *Calma* (se apaga y se enfría), *Groove*, *Subiendo* (las
+  chispas y los haces aceleran) y *Drop* (todo a fondo, haces más anchos).
+- **Secciones**: en cada drop o cambio de parte del tema cambia la paleta
+  con un destello.
+- **Destellos**: flashes blancos en los drops, como mucho uno cada dos
+  beats. Viene apagado; si alguien es sensible a las luces intermitentes,
+  dejalo así.
+
+Cómo detecta el ritmo (`web/ritmo.js`): analiza el audio apenas llega, que
+es *antes* de que suene (el margen del delay), así que cada golpe se conoce
+antes de oírse y el destello cae justo. Flujo espectral con filtro de
+máximos (SuperFlux) para medios y agudos, envolvente de graves en el tiempo
+para el bombo, tempo por autocorrelación de 8 s, beats con un PLL que se
+corrige con cada golpe, compás por cambio de armonía y caja en 2 y 4, y
+energía relativa a la canción para los estados y los drops. Probado con
+`node tests/ritmo.test.mjs` (tempo ±0,2 BPM y beats a ±3 ms del bombo de
+92 a 174 BPM, drop en el instante exacto).
+
 ## Certificado (para que el navegador no avise)
 
 El navegador solo deja usar el reproductor de alta calidad y el micrófono en
@@ -150,6 +179,7 @@ crates/plugin   plugin VST3/CLAP (nih-plug + egui)
 crates/server   servidor (tokio + axum + str0m)
 crates/fuente   fuente de prueba: hace de plugin sin Ableton
 web/            página (se compila dentro del servidor)
+tests/          pruebas de la página (detector de ritmo)
 ```
 
 - `./scripts/instalar.sh` compila todo e instala el plugin.
@@ -157,8 +187,12 @@ web/            página (se compila dentro del servidor)
   STUN, línea de delay…).
 - `UNISONO_WEB=$PWD/web bin/unisono-servidor` sirve la página desde la carpeta
   (para tocar el HTML/JS sin recompilar).
-- `bin/unisono-fuente` (música sintética), `--clicks`, o `--wav tema.wav`:
-  manda audio como si fuera el plugin.
+- `bin/unisono-fuente` (música sintética), `--tema` (con intro, subida,
+  drop y break), `--clicks`, o `--wav tema.wav`: manda audio como si fuera
+  el plugin.
+- `--puertos N` en el servidor y `--puerto N+2` en la fuente levantan una
+  copia de prueba sin tocar la que está sonando.
+- `node tests/ritmo.test.mjs` prueba el detector de ritmo.
 - En la consola del navegador, `unisono` tiene todo el estado.
 
 Puertos: 4747 HTTP (esta compu y túnel), 4748 HTTPS (red), 4749 UDP local
