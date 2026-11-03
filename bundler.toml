@@ -1,0 +1,3 @@
+# Nombres de los bundles que arma `cargo xtask bundle`.
+[unisono_plugin]
+name = "Unisono"

@@ -1,0 +1,28 @@
+[package]
+name = "unisono_server"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[[bin]]
+name = "unisono-servidor"
+path = "src/main.rs"
+
+[dependencies]
+unisono_proto = { path = "../proto" }
+str0m = { version = "0.25.0", default-features = false, features = ["rust-crypto"] }
+tokio = { version = "1", features = ["full"] }
+axum = { version = "0.8", features = ["ws"] }
+axum-server = { version = "0.8", features = ["tls-rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rcgen = { version = "0.14", features = ["x509-parser"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+futures-util = "0.3"
+if-addrs = "0.13"
+qrcode = { version = "0.14", default-features = false }
+anyhow = "1"
+libc = "0.2"
+time = "0.3"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

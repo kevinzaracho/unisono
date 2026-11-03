@@ -1,0 +1,166 @@
+# Unísono
+
+Escuchar lo que sale de Ableton en otra compu **al mismo tiempo, sincronizado al
+milisegundo**, por wifi o por internet, con calidad de estudio (PCM 24 bits, sin
+compresión).
+
+Tiene tres partes:
+
+| Parte | Qué hace |
+|---|---|
+| **Plugin VST3** (`Unisono`) | Va en el Master de Ableton. Manda el audio al servidor y devuelve a Ableton el mismo audio retrasado *D* ms: el mismo delay con el que lo van a tocar los demás. |
+| **Servidor** (`bin/unisono-servidor`) | Corre en la misma Mac que Ableton. Reparte el audio a los navegadores por WebRTC (directo, P2P) o, si no se puede, por WebSocket. Sirve la página. |
+| **Página web** | La abre quien escucha. Toca cada muestra en el instante exacto, con un analizador de espectro estilo Pro-Q. |
+
+---
+
+## Uso rápido (misma red wifi)
+
+**En tu Mac (la de Ableton):**
+
+1. Doble clic en **`Unisono Servidor.command`**. La primera vez compila e
+   instala el plugin (un par de minutos). Queda una ventana de Terminal con las
+   direcciones y un QR. Si macOS pregunta si permitís conexiones entrantes,
+   poné **Permitir**.
+2. En Ableton, arrastrá **Unisono** (Plug-ins → Kevin) al **Master**.
+   La ventana del plugin dice «servidor conectado» y muestra las direcciones.
+   *(Si no aparece: Preferencias → Plug-ins → activá «Use VST3 Plug-in System
+   Folders» y «Rescan».)*
+
+**En la otra compu:**
+
+1. Abrir la dirección **Wifi** que muestra el plugin (algo como
+   `https://192.168.1.50:4748`). Hacé clic en la dirección en el plugin y se copia.
+2. La primera vez el navegador avisa por el certificado → **Avanzado →
+   Continuar**. (Para que no avise más, ver «Certificado» abajo.)
+3. **Escuchar**. Listo.
+
+Para que suene exacto con los parlantes de Ableton, una vez por compu:
+
+4. Con las dos compus sonando cerca, **Calibrar con el micrófono**. El plugin
+   reemplaza la música por unos clicks unos segundos, la página mide la
+   diferencia y corrige el «Ajuste fino» sola (queda guardado en ese navegador).
+
+## Por internet (cuando estás en tu departamento)
+
+Doble clic en **`Unisono por Internet.command`** en vez del otro (hace falta
+`brew install cloudflared` una vez). Aparece una dirección
+`https://….trycloudflare.com` en la Terminal y en el plugin: esa es la que se
+comparte. No hace falta cuenta ni abrir puertos del router.
+
+- La página y la señalización pasan por el túnel de Cloudflare.
+- **El audio va directo** entre las dos compus (WebRTC atravesando los routers
+  con STUN) siempre que se pueda; si los routers no lo permiten, pasa por el
+  túnel. La página muestra cuál: «Directo (P2P)» o «Vía servidor».
+- El delay automático se acomoda solo a la red (por internet suele quedar en
+  150–300 ms).
+- La dirección cambia cada vez que abrís el túnel.
+
+## El plugin
+
+- **Delay / Auto**: con *Auto*, el servidor elige el delay más chico que no
+  corta para nadie: lo sube enseguida si alguien está justo o tiene un corte,
+  y lo baja después de un minuto con margen de sobra. Cada cambio se escucha
+  como un saltito (con crossfade), por eso cambia poco. Sin *Auto* se usa el
+  valor del slider.
+- **Ajuste fino**: corre la hora de *todos* los oyentes respecto de Ableton
+  (cada oyente tiene además su propio ajuste en la página).
+- **En Ableton**: *Sincronizado* (Ableton suena con el delay, como el resto),
+  *Directo* (sin delay, para producir; los demás quedan atrasados) o
+  *Silencio* (si preferís escuchar desde la página).
+- **Clicks de prueba**: un click por segundo, 1100 Hz en Ableton y 2900 Hz en
+  los navegadores. Si están en sincronía suenan como uno solo. La calibración
+  de la página los prende sola.
+- Abajo: oyentes conectados (P2P o vía servidor, ida y vuelta, margen, cortes)
+  y la latencia de salida estimada.
+
+Va mejor en el **Master** (en un track suelto el resto de la mezcla no queda
+retrasado). Si hay dos Unísono transmitiendo, se escucha el primero.
+
+## La página
+
+- **Analizador**: eje logarítmico 20 Hz–20 kHz, inclinación de 4,5 dB/oct
+  como Pro-Q, retención de picos, medidores de salida; *Curva* o *Barras*.
+  Pasando el mouse muestra frecuencia, nota y nivel. Lo que dibuja está
+  atrasado lo mismo que la salida, así coincide con lo que se escucha.
+- **Sincronía**: delay, error (lo que el reproductor está corrigiendo),
+  margen (con cuánta anticipación llegan los paquetes), red, latencia de
+  salida de esa compu, cortes y paquetes recuperados. El gráfico muestra los
+  últimos 90 s.
+- **Ajuste fino**: ±1 / ±10 ms o el slider. «Calibrar con el micrófono» lo
+  hace sola.
+
+## Certificado (para que el navegador no avise)
+
+El navegador solo deja usar el reproductor de alta calidad y el micrófono en
+páginas seguras (HTTPS). El servidor crea su propio certificado. Para
+instalarlo en la otra Mac, una sola vez:
+
+1. Abrir `https://<la dirección wifi>/unisono-ca.crt` y abrir el archivo bajado.
+2. En «Acceso a Llaveros», buscar **Unisono CA local** → doble clic →
+   **Confiar** → «Al usar este certificado: **Confiar siempre**».
+
+Por el túnel de internet no hace falta: Cloudflare ya tiene certificado válido.
+
+## Cómo se logra la sincronía
+
+1. El plugin anota la hora (reloj monotónico de la Mac) de cada bloque que
+   procesa y ajusta una recta muestra→hora (regresión de 30 s para la
+   velocidad real de la placa, envolvente inferior de 3 s para la ordenada),
+   y le suma la latencia de salida que reporta CoreAudio. Cada paquete lleva
+   entonces *pts*: la hora a la que esa muestra sale por los parlantes de
+   Ableton sin delay, y *D*.
+2. El plugin retrasa la salida de Ableton exactamente *D*.
+3. Cada navegador mide su diferencia con el reloj de la Mac con pings
+   (se queda con los de menor ida y vuelta) y sabe cuándo sale por su parlante
+   cada muestra de su placa (`getOutputTimestamp`). Con eso arma una recta
+   «frame de salida → muestra del stream» para tocar cada muestra en
+   *pts + D + ajuste*.
+4. El reproductor (AudioWorklet) corrige la deriva entre las placas cambiando
+   la velocidad de lectura unas ppm (control PI, máximo ±0,15 %, inaudible)
+   con un remuestreador sinc de 32 taps. Si el error pasa 10 ms, salta con
+   crossfade.
+5. Lo que no se puede medir (cuánto tarda de verdad cada parlante) lo mide la
+   calibración con el micrófono.
+
+Medido en esta Mac: error del reproductor ≈ 0,01–0,1 ms en régimen; la
+calibración mide la diferencia acústica con ±0,1 ms.
+
+**Red**: audio PCM 24 bits (≈2,3 Mbit/s estéreo a 48 kHz) en paquetes de
+~4 ms que entran en un solo datagrama. Por WebRTC va sin retransmisiones
+automáticas; si se pierde un paquete, la página lo pide (NACK) mientras
+todavía esté a tiempo. Con `--16` se manda en 16 bits con dither (la mitad).
+
+## Si algo no anda
+
+| Síntoma | Qué hacer |
+|---|---|
+| El plugin dice «servidor apagado» | Abrir `Unisono Servidor.command`. |
+| La página dice «plugin no encontrado» | El plugin no está en ningún track, o Ableton no está procesando (motor de audio apagado). |
+| «Vía servidor» en vez de «Directo» en la misma red | Revisar el firewall de macOS (permitir `unisono-servidor`). Igual funciona. |
+| Cortes seguidos | Con *Auto* el delay sube solo. Wifi con mucha interferencia: acercarse al router o usar cable. |
+| Eco entre las dos compus | Calibrar con el micrófono (o Ajuste fino a mano). Con auriculares Bluetooth la latencia que reporta el sistema suele no ser exacta: la calibración lo corrige. |
+| La calibración no escucha los clicks | Subir el volumen; si alguien usa auriculares, acercarlos al micrófono de la compu que calibra. |
+
+## Para desarrollar
+
+```
+crates/proto    reloj común, formato de paquetes, modelo de tiempo, emisor del plugin
+crates/plugin   plugin VST3/CLAP (nih-plug + egui)
+crates/server   servidor (tokio + axum + str0m)
+crates/fuente   fuente de prueba: hace de plugin sin Ableton
+web/            página (se compila dentro del servidor)
+```
+
+- `./scripts/instalar.sh` compila todo e instala el plugin.
+- `cargo test` corre las pruebas (modelo de tiempo, paquetes, delay automático,
+  STUN, línea de delay…).
+- `UNISONO_WEB=$PWD/web bin/unisono-servidor` sirve la página desde la carpeta
+  (para tocar el HTML/JS sin recompilar).
+- `bin/unisono-fuente` (música sintética), `--clicks`, o `--wav tema.wav`:
+  manda audio como si fuera el plugin.
+- En la consola del navegador, `unisono` tiene todo el estado.
+
+Puertos: 4747 HTTP (esta compu y túnel), 4748 HTTPS (red), 4749 UDP local
+(plugin → servidor), 4750 UDP (WebRTC). Los datos del servidor (certificados)
+quedan en `~/Library/Application Support/Unisono`.

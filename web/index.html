@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Unísono</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <img src="icon.svg" alt="" width="26" height="26">
+      <span class="name">Unísono</span>
+    </div>
+    <div class="status">
+      <span class="pill"><span id="src-dot" class="dot bad"></span><span id="src">Ableton: plugin no encontrado</span></span>
+      <span class="pill"><span id="conn-dot" class="dot warn"></span><span id="conn">Conectando…</span></span>
+    </div>
+  </header>
+
+  <div id="insecure" class="banner" hidden>
+    Para escuchar con buena calidad el navegador necesita la versión segura de esta página:
+    <a id="secure-link" href="#">abrila acá</a>.
+    La primera vez avisa por el certificado (Avanzado → Continuar), o instalá
+    <a href="unisono-ca.crt">el certificado de Unísono</a> para que no avise más.
+  </div>
+
+  <main>
+    <section class="scope">
+      <canvas id="analyzer" aria-label="Analizador de espectro"></canvas>
+      <div class="scope-tools">
+        <div class="seg" role="group" aria-label="Vista">
+          <button data-view="curve" class="on">Curva</button>
+          <button data-view="bars">Barras</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="transport">
+      <button id="play" class="play">Escuchar</button>
+      <label class="volume">
+        <span>Volumen</span>
+        <input id="volume" type="range" min="0" max="100" value="90">
+      </label>
+      <label class="who">
+        <span>Tu nombre</span>
+        <input id="name" type="text" maxlength="40" placeholder="Ej: Sofi" autocomplete="off">
+      </label>
+    </section>
+
+    <section class="cards">
+      <article class="card">
+        <h2>Sincronía</h2>
+        <dl class="metrics">
+          <div><dt>Delay</dt><dd><span id="m-delay">—</span> <small id="m-delay-mode"></small></dd></div>
+          <div><dt>Error</dt><dd id="m-err">—</dd></div>
+          <div><dt>Margen</dt><dd id="m-margin">—</dd></div>
+          <div><dt>Red (ida y vuelta)</dt><dd id="m-net">—</dd></div>
+          <div><dt>Salida de esta compu</dt><dd id="m-out">—</dd></div>
+          <div><dt>Corrección de velocidad</dt><dd id="m-speed">—</dd></div>
+          <div><dt>Cortes</dt><dd id="m-gaps">0</dd></div>
+          <div><dt>Paquetes recuperados</dt><dd id="m-fixed">0</dd></div>
+        </dl>
+        <canvas id="history" class="history" aria-label="Margen y error en los últimos 90 segundos"></canvas>
+        <p class="legend"><span class="sw blue"></span>margen <span class="sw amber"></span>error ×10 <span class="sw red"></span>corte</p>
+      </article>
+
+      <article class="card">
+        <h2>Ajuste fino</h2>
+        <p class="hint">Si escuchás un eco entre esta compu y Ableton, corregilo acá o dejá que lo mida el micrófono.</p>
+        <div class="trim">
+          <button data-trim="-10">−10</button>
+          <button data-trim="-1">−1</button>
+          <output id="trim-val">+0.0 ms</output>
+          <button data-trim="1">+1</button>
+          <button data-trim="10">+10</button>
+        </div>
+        <input id="trim" type="range" min="-200" max="200" step="0.5" value="0" aria-label="Ajuste fino">
+        <div class="row">
+          <button id="calibrate" class="primary">Calibrar con el micrófono</button>
+          <button id="trim-reset" class="ghost">Volver a 0</button>
+        </div>
+        <p id="calib-status" class="calib-status">Con las dos compus sonando cerca, mide la diferencia con unos clicks y la corrige sola.</p>
+      </article>
+
+      <article class="card">
+        <h2>Escuchando</h2>
+        <ul id="listeners" class="listeners"></ul>
+      </article>
+    </section>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
