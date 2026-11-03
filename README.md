@@ -98,26 +98,53 @@ reproduciendo (por ejemplo, para mirarlo mientras escuchás desde Ableton) y
 con ⛶ ocupa toda la pantalla (en el celu, toda la ventana: dejalo apoyado y
 es una lámpara).
 
-- **Tempo y compás**: arriba a la derecha, BPM y los 4 tiempos del compás.
+- **Tempo y compás**: arriba a la derecha, BPM y los tiempos del compás
+  (4/4 o 3/4, lo detecta solo).
+- **Anillo de frecuencias**: cada mitad va de graves (arriba) a agudos
+  (abajo), 128 bandas por lado; la izquierda es el canal izquierdo y la
+  derecha el derecho, así que con una mezcla mono queda simétrico y lo
+  estéreo se ve como diferencia entre las dos mitades.
+- **Mono y estéreo**: lo que está al centro de la mezcla enciende el
+  núcleo; lo que está a los costados ilumina los bordes de la pantalla y
+  abre los haces y las chispas hacia los lados.
 - **Bombo** → late el núcleo y los haces; **caja/palmas** → un barrido de
   luz; **hi-hats** → chispas; cada **beat** abre una onda.
 - **Estados**: *Calma* (se apaga y se enfría), *Groove*, *Subiendo* (las
   chispas y los haces aceleran) y *Drop* (todo a fondo, haces más anchos).
-- **Secciones**: en cada drop o cambio de parte del tema cambia la paleta
-  con un destello.
+- **Secciones**: en cada drop, golpe fuerte o cambio de parte del tema
+  cambia la paleta con un destello; los cambios caen en el 1 del compás (o
+  justo en el golpe, en un drop).
 - **Destellos**: flashes blancos en los drops, como mucho uno cada dos
   beats. Viene apagado; si alguien es sensible a las luces intermitentes,
   dejalo así.
 
 Cómo detecta el ritmo (`web/ritmo.js`): analiza el audio apenas llega, que
 es *antes* de que suene (el margen del delay), así que cada golpe se conoce
-antes de oírse y el destello cae justo. Flujo espectral con filtro de
-máximos (SuperFlux) para medios y agudos, envolvente de graves en el tiempo
-para el bombo, tempo por autocorrelación de 8 s, beats con un PLL que se
-corrige con cada golpe, compás por cambio de armonía y caja en 2 y 4, y
-energía relativa a la canción para los estados y los drops. Probado con
-`node tests/ritmo.test.mjs` (tempo ±0,2 BPM y beats a ±3 ms del bombo de
-92 a 174 BPM, drop en el instante exacto).
+antes de oírse y el destello cae justo.
+
+- Golpes: flujo espectral con filtro de máximos (SuperFlux) para medios y
+  agudos, y envolvente de graves en el tiempo para el bombo.
+- Tempo: autocorrelación de 12 s para el tempo grueso; cada segundo, un
+  peine sobre 8–12 s de golpes busca juntos el tempo fino y la fase. Entre
+  tempos emparentados (½, 2, ¾, 4/3) decide la *consistencia métrica*: con
+  el tempo correcto el bombo cae siempre en la misma fase del beat.
+- Compás: cambio de armonía en el 1 y caja en 2 y 4; 3/4 solo si es claro.
+  Un drop le enseña dónde está el 1.
+- Estados: los manda el sub y el volumen relativos al tema y su tendencia.
+  Drop = sub y volumen arriba y estables (o un golpe grande donde entran el
+  sub y todo); subiendo = aumento sostenido de 8 compases o redoble; calma =
+  abajo; si se va la batería, se sale del drop.
+
+Probado con `node tests/ritmo.test.mjs` (tempo ±0,2 BPM y beats a ±3 ms del
+bombo de 92 a 174 BPM, vals en 3/4, drop en el instante exacto) y con un tema
+real de Skrillex grabado del stream: tempo correcto (107 BPM, con
+semicorcheas que a otros detectores los llevan a 143), 100 % de los beats a
+±25 ms de la grilla y los drops, la subida y los breaks donde van.
+
+En la vista de espectro, **Estéreo** suma la curva Side (lo que está solo a
+los costados), un goniómetro y la correlación: si la correlación se va a
+negativo, hay cosas que se cancelan al escuchar en mono (un celular, un
+parlante bluetooth).
 
 ## Certificado (para que el navegador no avise)
 
@@ -193,6 +220,9 @@ tests/          pruebas de la página (detector de ritmo)
 - `--puertos N` en el servidor y `--puerto N+2` en la fuente levantan una
   copia de prueba sin tocar la que está sonando.
 - `node tests/ritmo.test.mjs` prueba el detector de ritmo.
+- `node tools/grabar.mjs 180 tema.wav` graba lo que transmite el servidor
+  (sin reproducirlo) y `node tools/analizar.mjs tema.wav` muestra qué
+  detecta en cada momento.
 - En la consola del navegador, `unisono` tiene todo el estado.
 
 Puertos: 4747 HTTP (esta compu y túnel), 4748 HTTPS (red), 4749 UDP local

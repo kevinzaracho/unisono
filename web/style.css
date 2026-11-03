@@ -131,6 +131,8 @@ main {
   backdrop-filter: blur(6px);
 }
 .chip.on { color: var(--accent); border-color: rgba(242, 182, 60, 0.5); }
+.chip[hidden] { display: none; }
+.hud-beats i[hidden] { display: none; }
 
 .hud {
   position: absolute;

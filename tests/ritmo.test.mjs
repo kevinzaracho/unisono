@@ -125,6 +125,31 @@ for (const bpm of [92, 112, 128, 140, 174]) {
   check(at.break.state === 'calma' || at.break.state === 'groove', `   en el break: ${at.break.state}`);
 }
 
+// Vals (3/4): bombo en el 1, acordes que cambian cada compás.
+{
+  const bpm = 120, beat = 60 / bpm, n = SR * 60;
+  const x = new Float32Array(n);
+  const chords = [[220, 277.2, 329.6], [196, 246.9, 293.7], [174.6, 220, 261.6], [164.8, 207.7, 246.9]];
+  const ph = new Float64Array(4);
+  let kph = 0, seed = 11;
+  const white = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296) * 2 - 1;
+  for (let i = 0; i < n; i++) {
+    const t = i / SR, pos = t / beat, inB = (pos % 1) * beat;
+    const barI = Math.floor(pos / 3) % 4, inBar = Math.floor(pos) % 3;
+    let pad = 0;
+    chords[barI].forEach((f, k) => { ph[k] = (ph[k] + f / SR) % 1; pad += Math.sin(2 * Math.PI * ph[k]); });
+    kph = (kph + (50 + 100 * Math.exp(-inB * 25)) / SR) % 1;
+    const kick = inBar === 0 ? Math.sin(2 * Math.PI * kph) * Math.exp(-inB * 9) * 0.5 : 0;
+    const chk = inBar !== 0 ? white() * Math.exp(-inB * 30) * 0.15 : 0;
+    x[i] = pad * 0.08 * (inBar === 0 ? 1 : 0.7) + kick + chk;
+  }
+  const r = new Rhythm(SR);
+  feed(r, x);
+  const ones = r.beats.filter((b) => b.s > SR * 40 && b.inBar === 0).map((b) => Math.round(b.s / SR / beat) % 3);
+  check(r.meter === 3, `vals: compás ${r.meter}/4 a ${r.tempo.toFixed(1)} BPM`);
+  check(ones.filter((k) => k === 0).length >= ones.length * 0.75, `   el 1 del vals: ${ones.filter((k) => k === 0).length}/${ones.length}`);
+}
+
 // Silencio: no tiene que inventar beats.
 {
   const r = new Rhythm(SR);

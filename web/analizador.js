@@ -1,4 +1,8 @@
-// Analizador de espectro estilo FabFilter Pro-Q.
+// Analizador de espectro estilo FabFilter Pro-Q, con herramientas de
+// estéreo para mezclar: la curva principal es lo mono (Mid, L+R) y, con
+// "Estéreo", se suma la curva Side (L−R: lo que solo está a los costados),
+// un goniómetro y el medidor de correlación (si se va a negativo, hay cosas
+// que se cancelan al escuchar en mono).
 //
 // Eje de frecuencias logarítmico (20 Hz – 20 kHz), escala en dB con
 // inclinación de 4,5 dB/octava (como Pro-Q: así una mezcla típica se ve
@@ -54,11 +58,31 @@ export class Analyzer {
       return a;
     });
     this.timeBuf = new Float32Array(2048);
+    // Side = (L − R) / 2
+    const gl = ctx.createGain(), gr = ctx.createGain(), side = ctx.createGain();
+    gl.gain.value = 0.5;
+    gr.gain.value = -0.5;
+    split.connect(gl, 0);
+    split.connect(gr, 1);
+    gl.connect(side);
+    gr.connect(side);
+    this.anSide = ctx.createAnalyser();
+    this.anSide.fftSize = 8192;
+    this.anSide.smoothingTimeConstant = 0;
+    this.anSide.minDecibels = -160;
+    this.anSide.maxDecibels = 0;
+    side.connect(this.anSide);
+    this.stereo = true;
+    this.corr = 1;
+    this.width = 0;
 
     const bins = this.an.frequencyBinCount;
     this.snaps = Array.from({ length: SNAPSHOTS }, () => ({
       t: -Infinity,
       spec: new Float32Array(bins),
+      side: new Float32Array(bins),
+      tdL: new Float32Array(1024),
+      tdR: new Float32Array(1024),
       peak: [0, 0],
       rms: [0, 0],
     }));
@@ -83,6 +107,10 @@ export class Analyzer {
   setMode(mode) {
     this.mode = mode;
     this.layout();
+  }
+
+  setStereo(on) {
+    this.stereo = on;
   }
 
   start() {
@@ -135,6 +163,7 @@ export class Analyzer {
     }
     this.bands = bands;
     this.level = new Float32Array(bands.length).fill(DB_BOTTOM - 10);
+    this.sideLevel = new Float32Array(bands.length).fill(DB_BOTTOM - 10);
     this.hold = new Float32Array(bands.length).fill(DB_BOTTOM - 10);
     this.holdT = new Float32Array(bands.length);
     this.target = new Float32Array(bands.length);
@@ -208,8 +237,10 @@ export class Analyzer {
     const snap = this.snaps[this.snapIdx];
     this.snapIdx = (this.snapIdx + 1) % SNAPSHOTS;
     this.an.getFloatFrequencyData(snap.spec);
+    if (this.stereo) this.anSide.getFloatFrequencyData(snap.side);
     for (let c = 0; c < 2; c++) {
       this.meterAn[c].getFloatTimeDomainData(this.timeBuf);
+      (c === 0 ? snap.tdL : snap.tdR).set(this.timeBuf.subarray(1024));
       let peak = 0, sum = 0;
       for (const v of this.timeBuf) {
         const a = Math.abs(v);
@@ -285,8 +316,39 @@ export class Analyzer {
         this.hold[i] = Math.max(this.level[i], this.hold[i] - HOLD_FALL_DB_S * dt);
       }
     }
+    if (this.stereo && this.mode === 'curve') {
+      for (let i = 0; i < bands.length; i++) {
+        const b = bands[i];
+        let db = -200;
+        if (snap && running) {
+          if (b.interp) {
+            const k = Math.floor(b.kf), fr = b.kf - k;
+            db = snap.side[k] * (1 - fr) + snap.side[k + 1] * fr;
+          } else {
+            let p = 0;
+            for (let k = b.k0; k <= b.k1; k++) p += Math.pow(10, snap.side[k] / 10);
+            db = 10 * Math.log10(p / (b.k1 - b.k0 + 1) + 1e-30);
+          }
+        }
+        const t = db + b.tilt;
+        this.sideLevel[i] = t > this.sideLevel[i] ? this.sideLevel[i] + (t - this.sideLevel[i]) * 0.65 : Math.max(t, this.sideLevel[i] - RELEASE_DB_S * dt);
+      }
+    }
+    if (snap && running) {
+      let ll = 0, rr = 0, lr = 0;
+      for (let i = 0; i < 1024; i++) {
+        const l = snap.tdL[i], r = snap.tdR[i];
+        ll += l * l; rr += r * r; lr += l * r;
+      }
+      const c = ll * rr > 1e-12 ? lr / Math.sqrt(ll * rr) : 1;
+      const sideE = (ll + rr - 2 * lr) / 4, midE = (ll + rr + 2 * lr) / 4;
+      const w = midE + sideE > 1e-9 ? sideE / (midE + sideE) : 0;
+      const k = 1 - Math.exp(-dt * 4);
+      this.corr += (c - this.corr) * k;
+      this.width += (w - this.width) * k;
+    }
     this.updateMeters(snap, now, dt);
-    this.draw(now);
+    this.draw(now, snap);
   }
 
   updateMeters(snap, now, dt) {
@@ -305,7 +367,7 @@ export class Analyzer {
     }
   }
 
-  draw(now) {
+  draw(now, snap) {
     const g = this.canvas.getContext('2d');
     const dpr = this.dpr;
     g.setTransform(1, 0, 0, 1, 0, 0);
@@ -317,6 +379,8 @@ export class Analyzer {
     g.clip();
     if (this.mode === 'bars') this.drawBars(g);
     else this.drawCurve(g);
+    if (this.stereo && this.mode === 'curve') this.drawSide(g);
+    if (this.stereo) this.drawGonio(g, snap);
     g.restore();
     this.drawMeters(g);
     this.drawHover(g);
@@ -367,6 +431,76 @@ export class Analyzer {
     g.strokeStyle = 'rgba(255,214,140,0.28)';
     g.lineWidth = 1;
     g.stroke();
+  }
+
+  // Curva Side: lo que hay solo a los costados (L−R), en ámbar.
+  drawSide(g) {
+    const b = this.bands, H = this.plotH;
+    g.beginPath();
+    let pen = false;
+    for (let i = 0; i < b.length; i++) {
+      const y = this.yAt(this.sideLevel[i]);
+      if (y >= H) { pen = false; continue; }
+      if (pen) g.lineTo(b[i].x, y);
+      else g.moveTo(b[i].x, y);
+      pen = true;
+    }
+    g.strokeStyle = 'rgba(242,182,60,0.85)';
+    g.lineWidth = 1.2;
+    g.stroke();
+    g.font = '11px -apple-system, BlinkMacSystemFont, sans-serif';
+    g.textAlign = 'left';
+    g.fillStyle = 'rgba(205,228,255,0.8)';
+    g.fillText('Mid', 14, 52);
+    g.fillStyle = 'rgba(242,182,60,0.9)';
+    g.fillText('Side', 44, 52);
+  }
+
+  // Goniómetro (L/R a 45°, mono = vertical) y correlación.
+  drawGonio(g, snap) {
+    // Arriba a la derecha: ahí los agudos casi nunca llegan.
+    const size = Math.min(120, this.plotH * 0.4);
+    const x0 = this.plotW - size - 12, y0 = 48;
+    const cx = x0 + size / 2, cy = y0 + size / 2;
+    g.fillStyle = 'rgba(8,9,12,0.55)';
+    g.beginPath();
+    g.roundRect(x0, y0, size, size + 30, 8);
+    g.fill();
+    g.strokeStyle = 'rgba(255,255,255,0.08)';
+    g.beginPath();
+    g.moveTo(cx, y0 + 6); g.lineTo(cx, y0 + size - 6); // M
+    g.moveTo(x0 + 6, cy); g.lineTo(x0 + size - 6, cy); // S
+    g.moveTo(cx - size * 0.35, cy - size * 0.35); g.lineTo(cx + size * 0.35, cy + size * 0.35); // L
+    g.moveTo(cx + size * 0.35, cy - size * 0.35); g.lineTo(cx - size * 0.35, cy + size * 0.35); // R
+    g.stroke();
+    g.fillStyle = 'rgba(255,255,255,0.3)';
+    g.font = '9px -apple-system, BlinkMacSystemFont, sans-serif';
+    g.textAlign = 'center';
+    g.fillText('L', cx - size * 0.38, cy - size * 0.38);
+    g.fillText('R', cx + size * 0.38, cy - size * 0.38);
+    if (snap) {
+      let peak = 0.02;
+      for (let i = 0; i < 1024; i++) peak = Math.max(peak, Math.abs(snap.tdL[i]), Math.abs(snap.tdR[i]));
+      const scale = (size * 0.42) / peak;
+      g.fillStyle = 'rgba(160,210,255,0.35)';
+      for (let i = 0; i < 1024; i += 2) {
+        const l = snap.tdL[i], r = snap.tdR[i];
+        const x = cx + (r - l) * Math.SQRT1_2 * scale;
+        const y = cy - (l + r) * Math.SQRT1_2 * scale;
+        g.fillRect(x, y, 1.4, 1.4);
+      }
+    }
+    // Correlación: −1 (fase invertida) … +1 (mono)
+    const by = y0 + size + 6, bx = x0 + 10, bw = size - 20;
+    g.fillStyle = 'rgba(255,255,255,0.08)';
+    g.fillRect(bx, by, bw, 4);
+    const c = Math.max(-1, Math.min(1, this.corr));
+    const mx = bx + ((c + 1) / 2) * bw;
+    g.fillStyle = c < 0 ? '#ff6b6b' : c < 0.3 ? '#ffc14d' : '#4ad68a';
+    g.fillRect(mx - 2, by - 2, 4, 8);
+    g.fillStyle = 'rgba(255,255,255,0.6)';
+    g.font = '10px -apple-system, BlinkMacSystemFont, sans-serif';
+    g.fillText(`corr ${c.toFixed(2)} · ancho ${Math.round(this.width * 100)}%`, cx, by + 18);
   }
 
   drawBars(g) {

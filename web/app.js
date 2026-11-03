@@ -644,6 +644,7 @@ async function startAudio() {
   keepAwake();
   S.analyzer.start();
   if (S.view !== 'lights') S.analyzer.setMode(S.view);
+  S.analyzer.setStereo(localStorage.getItem('unisono.stereo') !== '0');
   S.analyzer.setPaused(S.view === 'lights');
   if ('mediaSession' in navigator) {
     navigator.mediaSession.metadata = new MediaMetadata({ title: 'Unísono', artist: 'En vivo desde Ableton' });
@@ -891,6 +892,14 @@ function setupUi() {
     if (S.lights) S.lights.strobe = on;
   };
   $('fullscreen').onclick = toggleFullscreen;
+  const stereo = $('stereo');
+  stereo.classList.toggle('on', localStorage.getItem('unisono.stereo') !== '0');
+  stereo.onclick = () => {
+    const on = !stereo.classList.contains('on');
+    stereo.classList.toggle('on', on);
+    localStorage.setItem('unisono.stereo', on ? '1' : '0');
+    if (S.analyzer) S.analyzer.setStereo(on);
+  };
   setView(localStorage.getItem('unisono.view') || 'curve');
   requestAnimationFrame(hudLoop);
   $('calibrate').onclick = runCalibration;
@@ -926,6 +935,7 @@ function setView(view) {
   $('analyzer').hidden = lights;
   $('lights').hidden = !lights;
   $('strobe').hidden = !lights;
+  $('stereo').hidden = lights;
   if (lights) {
     if (!S.lights) {
       const hud = { bpm: $('hud-bpm'), dots: [...document.querySelectorAll('.hud-beats i')], state: $('hud-state') };
@@ -955,8 +965,10 @@ function hudLoop(now) {
   const snap = lightSnapshot(now);
   const bpm = $('hud-bpm'), state = $('hud-state');
   bpm.textContent = snap && snap.confident ? `${snap.bpm.toFixed(snap.bpm < 100 ? 1 : 0)} BPM` : '— BPM';
-  document.querySelectorAll('.hud-beats i').forEach((d, i) =>
-    d.classList.toggle('on', !!snap && snap.confident && snap.inBar === i && snap.beatAge < 60 / Math.max(60, snap.bpm)));
+  document.querySelectorAll('.hud-beats i').forEach((d, i) => {
+    d.hidden = i >= ((snap && snap.meter) || 4);
+    d.classList.toggle('on', !!snap && snap.confident && snap.inBar === i && snap.beatAge < 60 / Math.max(60, snap.bpm));
+  });
   const names = { calma: 'Calma', groove: 'Groove', subiendo: 'Subiendo', drop: 'Drop' };
   state.textContent = snap ? names[snap.state] : '';
   state.dataset.state = snap ? snap.state : '';

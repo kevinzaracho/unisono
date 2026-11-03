@@ -34,7 +34,11 @@ uniform float uIntensity;
 uniform vec3 uC1;
 uniform vec3 uC2;
 uniform vec3 uC3;
-uniform float uSpec[16];
+uniform float uWidth;
+uniform float uBalance;
+// Espectro: x = banda (graves → agudos), y = 0.25 nivel / 0.75 pico;
+// r = canal izquierdo, g = canal derecho.
+uniform sampler2D uSpecTex;
 
 float hash(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -50,12 +54,6 @@ float fbm(vec2 p) {
   float v = 0.0, a = 0.5;
   for (int i = 0; i < 5; i++) { v += a * noise(p); p = p * 2.03 + vec2(1.7, 9.2); a *= 0.5; }
   return v;
-}
-float spec(float x) {
-  float f = clamp(x, 0.0, 1.0) * 15.0;
-  int i = int(f);
-  int j = min(i + 1, 15);
-  return mix(uSpec[i], uSpec[j], fract(f));
 }
 
 void main() {
@@ -78,8 +76,9 @@ void main() {
   for (int i = 0; i < 6; i++) {
     float fi = float(i);
     float side = mod(fi, 2.0) * 2.0 - 1.0;
-    vec2 origin = vec2(mix(-0.85, 0.85, (fi + 0.5) / 6.0) * aspect * 0.55, 0.62);
-    float swing = sin(t * (0.3 + 0.06 * fi + 0.4 * uBuild) + fi * 1.7) * 0.45
+    // Con más estéreo, los haces nacen más separados y se abren más.
+    vec2 origin = vec2(mix(-0.85, 0.85, (fi + 0.5) / 6.0) * aspect * (0.5 + 0.3 * uWidth), 0.62);
+    float swing = sin(t * (0.3 + 0.06 * fi + 0.4 * uBuild) + fi * 1.7) * (0.4 + 0.25 * uWidth)
                 + side * 0.18 * sin(uBarPhase * 6.2832 + fi);
     vec2 dir = vec2(sin(swing), -cos(swing));
     vec2 d = uv - origin;
@@ -92,22 +91,52 @@ void main() {
     col += bc * (beam + glow) * beamGain * (0.35 + 1.4 * haze) * live;
   }
 
-  // Núcleo que late con el bombo.
-  float r = length(uv);
+  // Núcleo que late con el bombo. Lo mono (lo que está al centro de la
+  // mezcla) lo enciende; el balance lo corre un poco hacia ese lado.
+  vec2 cuv = uv - vec2(uBalance * 0.05, 0.0);
+  float r = length(cuv);
+  float mono = 1.0 - 0.5 * uWidth;
   float orbR = 0.1 + 0.07 * uKick + 0.04 * uEnergy + 0.03 * uDrop;
-  col += uC1 * exp(-r * r / (orbR * orbR) * 1.6) * (0.5 + 1.4 * uKick + 0.6 * uDrop) * (1.0 - 0.4 * uCalm);
-  col += vec3(1.0, 0.97, 0.92) * exp(-r * r / (orbR * orbR) * 10.0) * (0.25 + 1.2 * uKick);
+  col += uC1 * exp(-r * r / (orbR * orbR) * 1.6) * (0.5 + 1.4 * uKick + 0.6 * uDrop) * (1.0 - 0.4 * uCalm) * mono;
+  col += vec3(1.0, 0.97, 0.92) * exp(-r * r / (orbR * orbR) * 10.0) * (0.25 + 1.2 * uKick) * mono;
 
-  // Espectro en anillo (espejado), como barras radiales.
-  float a = atan(uv.y, uv.x);
-  float m = abs(a) / 3.14159;
-  float sv = spec(m);
-  float ringR = 0.2 + 0.035 * uKick;
-  float slot = fract(m * 48.0);
-  float barMask = smoothstep(0.08, 0.2, slot) * smoothstep(0.92, 0.8, slot);
-  float barLen = 0.015 + sv * (0.13 + 0.08 * uDrop);
-  float bar = smoothstep(ringR - 0.004, ringR, r) * smoothstep(ringR + barLen + 0.004, ringR + barLen, r) * barMask;
-  col += mix(uC2, uC1, sv) * bar * (0.7 + 0.8 * live);
+  // Espectro en anillo: cada mitad va de graves (arriba) a agudos (abajo);
+  // la izquierda es el canal izquierdo y la derecha el derecho, así que con
+  // una mezcla mono queda simétrico y lo estéreo se ve como diferencia.
+  float th = acos(clamp(cuv.y / max(r, 1e-5), -1.0, 1.0)) / 3.14159;
+  float tu = (0.5 + th * 127.0) / 128.0;
+  vec2 lv = texture(uSpecTex, vec2(tu, 0.25)).rg;
+  vec2 pk = texture(uSpecTex, vec2(tu, 0.75)).rg;
+  float isRight = step(0.0, cuv.x);
+  float sv = mix(lv.r, lv.g, isRight);
+  float sp = mix(pk.r, pk.g, isRight);
+  float ringR = 0.19 + 0.03 * uKick;
+  float reach = 0.15 + 0.07 * uDrop;
+  float len = 0.012 + sv * reach;
+  float outer = ringR + len;
+  // Cuerpo relleno con degradé
+  float body = smoothstep(ringR - 0.003, ringR + 0.002, r) * smoothstep(outer + 0.003, outer - 0.002, r);
+  float depth = clamp((r - ringR) / max(len, 1e-3), 0.0, 1.0);
+  col += mix(uC2, uC1, depth) * body * (0.3 + 0.45 * live);
+  // Barras finas adentro (128 por mitad)
+  float slot = fract(th * 128.0);
+  float bars = smoothstep(0.0, 0.18, slot) * smoothstep(1.0, 0.72, slot);
+  col += mix(uC2, vec3(1.0), 0.35) * body * bars * (0.25 + 0.35 * sv);
+  // Borde que brilla, con halo
+  float edge = exp(-pow((r - outer) / 0.0035, 2.0));
+  col += mix(uC1, vec3(1.0), 0.4) * edge * (0.55 + 0.9 * sv) * (0.6 + 0.6 * live);
+  col += uC1 * exp(-abs(r - outer) / 0.03) * 0.12 * (0.5 + sv);
+  // Picos retenidos
+  float peakR = ringR + 0.012 + sp * reach;
+  col += vec3(1.0, 0.95, 0.9) * exp(-pow((r - peakR) / 0.0025, 2.0)) * 0.55 * step(0.03, sp) * bars;
+  // Reflejo hacia adentro
+  float inLen = sv * 0.05;
+  float inner = smoothstep(ringR - inLen - 0.003, ringR - inLen + 0.002, r) * step(r, ringR - 0.004);
+  col += uC2 * inner * (0.12 + 0.12 * sv);
+
+  // Lo estéreo (los costados de la mezcla) ilumina los costados de la pantalla.
+  float edgeDist = 0.5 * aspect - abs(uv.x);
+  col += uC2 * exp(-max(edgeDist, 0.0) * 7.0) * uWidth * (0.5 + 0.8 * uKick + 0.4 * uDrop) * (0.4 + haze) * live;
 
   // Ondas: una por beat, que se abren y se apagan.
   for (int k = 0; k < 4; k++) {
@@ -125,7 +154,7 @@ void main() {
   vec2 fc = fract(g) - 0.5;
   float h = hash(cell + floor(t * (2.0 + 6.0 * uBuild)));
   vec2 off = vec2(hash(cell + 7.1), hash(cell + 3.3)) - 0.5;
-  float sparkOn = step(0.9 - 0.25 * uHat - 0.2 * uBuild, h);
+  float sparkOn = step(0.9 - 0.25 * uHat - 0.2 * uBuild - 0.25 * uWidth * clamp(abs(uv.x) / (0.5 * aspect), 0.0, 1.0), h);
   float spark = sparkOn * exp(-length(fc - off * 0.6) * 22.0) * (0.25 + 1.8 * uHat + 0.6 * uBuild);
   col += mix(vec3(1.0), uC2, 0.3) * spark * (1.0 - 0.5 * uCalm);
 
@@ -174,8 +203,13 @@ export class LightShow {
     this.c = PALETTES[0].map(hex);
     this.target = this.c.map((x) => x.slice());
     this.paletteIdx = -1;
-    this.env = { energy: 0, build: 0, drop: 0, calm: 0, rhythm: 0, bright: 0.5 };
-    this.spec = new Float32Array(16);
+    this.env = { energy: 0, build: 0, drop: 0, calm: 0, rhythm: 0, bright: 0.5, width: 0, balance: 0 };
+    this.specL = new Float32Array(128);
+    this.specR = new Float32Array(128);
+    this.peakL = new Float32Array(128);
+    this.peakR = new Float32Array(128);
+    this.peakAge = new Float32Array(256);
+    this.texData = new Uint8Array(128 * 2 * 2);
     this.running = false;
     this.last = 0;
     this.hudAt = 0;
@@ -209,9 +243,21 @@ export class LightShow {
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
     this.u = {};
     for (const name of ['uRes', 'uTime', 'uBeatPhase', 'uBeatAges', 'uBarPhase', 'uKick', 'uSnare', 'uHat', 'uEnergy',
-      'uBright', 'uBuild', 'uDrop', 'uCalm', 'uFlash', 'uStrobe', 'uRhythm', 'uIntensity', 'uC1', 'uC2', 'uC3', 'uSpec[0]']) {
+      'uBright', 'uBuild', 'uDrop', 'uCalm', 'uFlash', 'uStrobe', 'uRhythm', 'uIntensity', 'uC1', 'uC2', 'uC3',
+      'uWidth', 'uBalance', 'uSpecTex']) {
       this.u[name] = gl.getUniformLocation(prog, name);
     }
+    // Textura del espectro: 128 bandas × (nivel, pico), canales L y R.
+    this.tex = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, 128, 2, 0, gl.RG, gl.UNSIGNED_BYTE, this.texData);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.uniform1i(this.u.uSpecTex, 0);
   }
 
   resize() {
@@ -267,7 +313,9 @@ export class LightShow {
       ease('calm', snap.state === 'calma' ? 1 : 0, 1.2);
       ease('rhythm', snap.confident ? 1 : 0, 2);
       ease('bright', snap.bright, 3);
-      if (snap.vis) for (let i = 0; i < 16; i++) this.spec[i] += (snap.vis[i] - this.spec[i]) * (snap.vis[i] > this.spec[i] ? 0.6 : 0.15);
+      ease('width', Math.min(1, snap.width * 2.2), 3);
+      ease('balance', Math.max(-1, Math.min(1, snap.balance * 2)), 3);
+      if (snap.visL) this.updateSpectrum(snap.visL, snap.visR, dt);
       if (snap.section.palette !== this.paletteIdx) this.pickPalette(snap.section.palette);
       // Estrobo en el drop: como mucho uno cada dos beats (menos de 2 por
       // segundo), por seguridad.
@@ -280,7 +328,13 @@ export class LightShow {
       ease('build', 0, 1);
       ease('calm', 1, 0.5);
       ease('rhythm', 0, 1);
-      for (let i = 0; i < 16; i++) this.spec[i] *= 0.95;
+      ease('width', 0, 1);
+      for (let i = 0; i < 128; i++) {
+        this.specL[i] *= 0.95;
+        this.specR[i] *= 0.95;
+        this.peakL[i] *= 0.97;
+        this.peakR[i] *= 0.97;
+      }
     }
     // Colores: se acercan a la paleta de la sección (más apagados en la calma).
     const k = 1 - Math.exp(-dt * 2.5);
@@ -295,6 +349,23 @@ export class LightShow {
     if (this.gl) this.drawGl(now, { kick, snare, hat, flash, strobe, beatPhase, barPhase, ages, c: this.c.map(tone) });
     else this.draw2d(kick, flash, this.c.map(tone));
     this.updateHud(now, snap);
+  }
+
+  // Suaviza el espectro (sube rápido, baja suave) y lleva los picos retenidos.
+  updateSpectrum(visL, visR, dt) {
+    const fall = Math.exp(-dt * 6);
+    for (const [src, lvl, peak, off] of [[visL, this.specL, this.peakL, 0], [visR, this.specR, this.peakR, 128]]) {
+      for (let i = 0; i < 128; i++) {
+        const v = Math.max(0, Math.min(1, src[i]));
+        lvl[i] = v > lvl[i] ? lvl[i] + (v - lvl[i]) * 0.7 : v + (lvl[i] - v) * fall;
+        if (lvl[i] >= peak[i]) {
+          peak[i] = lvl[i];
+          this.peakAge[off + i] = 0;
+        } else if ((this.peakAge[off + i] += dt) > 1) {
+          peak[i] = Math.max(lvl[i], peak[i] - dt * 0.5);
+        }
+      }
+    }
   }
 
   pickPalette(idx) {
@@ -327,7 +398,17 @@ export class LightShow {
     gl.uniform3fv(u.uC1, v.c[0]);
     gl.uniform3fv(u.uC2, v.c[1]);
     gl.uniform3fv(u.uC3, v.c[2]);
-    gl.uniform1fv(u['uSpec[0]'], this.spec);
+    gl.uniform1f(u.uWidth, e.width);
+    gl.uniform1f(u.uBalance, e.balance);
+    const d = this.texData;
+    for (let i = 0; i < 128; i++) {
+      d[i * 2] = this.specL[i] * 255;
+      d[i * 2 + 1] = this.specR[i] * 255;
+      d[256 + i * 2] = this.peakL[i] * 255;
+      d[256 + i * 2 + 1] = this.peakR[i] * 255;
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 128, 2, gl.RG, gl.UNSIGNED_BYTE, d);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
@@ -357,7 +438,10 @@ export class LightShow {
     } else {
       bpm.textContent = `${snap.bpm.toFixed(snap.bpm < 100 ? 1 : 0)} BPM`;
     }
-    dots.forEach((d, i) => d.classList.toggle('on', !!snap && snap.confident && snap.inBar === i && snap.beatAge < 60 / Math.max(60, snap.bpm)));
+    dots.forEach((d, i) => {
+      d.hidden = i >= ((snap && snap.meter) || 4);
+      d.classList.toggle('on', !!snap && snap.confident && snap.inBar === i && snap.beatAge < 60 / Math.max(60, snap.bpm));
+    });
     const names = { calma: 'Calma', groove: 'Groove', subiendo: 'Subiendo', drop: 'Drop' };
     state.textContent = snap ? names[snap.state] || '' : 'Sin señal';
     state.dataset.state = snap ? snap.state : '';
