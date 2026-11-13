@@ -228,7 +228,7 @@ async fn run() -> anyhow::Result<()> {
         .serve(app.into_make_service_with_connect_info::<SocketAddr>());
 
     if args.tunnel {
-        tokio::spawn(tunnel::run(hub.clone(), args.ports.http));
+        tokio::spawn(tunnel::run(hub.clone(), args.ports.http, tunnel::fixed(&tls::data_dir())));
     }
 
     println!();

@@ -54,7 +54,20 @@ comparte. No hace falta cuenta ni abrir puertos del router.
   túnel. La página muestra cuál: «Directo (P2P)» o «Vía servidor».
 - El delay automático se acomoda solo a la red (por internet suele quedar en
   150–300 ms).
-- La dirección cambia cada vez que abrís el túnel.
+- La dirección cambia cada vez que abrís el túnel, salvo que armes una fija
+  (abajo).
+
+**Dirección fija (con un dominio propio en Cloudflare)**, una sola vez:
+
+```
+cloudflared tunnel login
+cloudflared tunnel create unisono
+cloudflared tunnel route dns unisono unisono.tudominio.com
+echo "unisono unisono.tudominio.com" > ~/Library/Application\ Support/Unisono/tunel
+```
+
+Desde ahí, `Unisono por Internet.command` publica siempre en esa dirección.
+Borrando el archivo `tunel` vuelve a la dirección al azar.
 
 ## El plugin
 
