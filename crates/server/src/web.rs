@@ -44,6 +44,7 @@ pub fn router(state: AppState) -> Router {
         .route("/icon.svg", get(|| asset("icon.svg")))
         .route("/unisono-ca.crt", get(ca_cert))
         .route("/info", get(info))
+        .route("/sync", get(sync))
         .route("/ws", get(ws_upgrade))
         .with_state(state)
 }
@@ -109,6 +110,31 @@ async fn ca_cert(State(state): State<AppState>) -> Response {
 async fn info(State(state): State<AppState>) -> Response {
     let urls = state.hub.urls.lock().unwrap().clone();
     axum::Json(json!({ "urls": urls })).into_response()
+}
+
+/// Lo que necesita la extensión de Chrome para retrasar el video lo mismo
+/// que el audio: el delay que se está aplicando y la latencia de Ableton.
+async fn sync(State(state): State<AppState>) -> Response {
+    let plugin = state.hub.plugin.lock().unwrap();
+    let hello = plugin.alive().then(|| plugin.hello.clone()).flatten();
+    let streaming = plugin.streaming();
+    let applied = plugin.applied_delay_ms.filter(|_| streaming);
+    drop(plugin);
+    let body = match hello {
+        Some(h) => json!({
+            "plugin": true,
+            "streaming": streaming,
+            "delayMs": applied.unwrap_or(h.delay_ms),
+            "auto": h.auto,
+            "outLatencyMs": h.out_latency_ms,
+            "bufferMs": h.buffer_size as f32 * 1000.0 / h.sample_rate.max(1.0),
+        }),
+        None => json!({ "plugin": false, "streaming": false }),
+    };
+    let mut res = axum::Json(body).into_response();
+    res.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    res
 }
 
 async fn ws_upgrade(

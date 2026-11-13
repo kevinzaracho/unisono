@@ -159,6 +159,31 @@ los costados), un goniómetro y la correlación: si la correlación se va a
 negativo, hay cosas que se cancelan al escuchar en mono (un celular, un
 parlante bluetooth).
 
+## Ver una película: la extensión de Chrome
+
+Si el sonido de Chrome pasa por Ableton (y por Unísono), llega *D* ms después
+que la imagen. La extensión de `extension/` retrasa el video de la página lo
+mismo, sola: le pregunta al servidor (`http://127.0.0.1:4747/sync`) qué delay
+se está aplicando y lo sigue cuando cambia, así que el plugin puede quedar en
+*Auto*.
+
+**Instalarla (una vez):** en Chrome, `chrome://extensions` → activar **Modo
+de desarrollador** → **Cargar descomprimida** → elegir la carpeta
+`extension`. Si se cambia el código, **↻** en esa misma página.
+
+- Retrasa todo `<video>` que tenga sonido (los que están en silencio no), en
+  cualquier página, y los subtítulos: los que el reproductor dibuja en HTML
+  y los del navegador. No hace falta correrlos a mano en el reproductor.
+- El ícono muestra el retraso. En el popup: **Automático** (sigue a Unísono),
+  **Fijo** (un valor a mano, sin Unísono) o **Apagado**, y un **Ajuste fino**
+  por si la imagen queda un poco antes o después del sonido (la entrada de
+  Ableton tiene una latencia que no se puede medir desde afuera).
+- Retraso = delay de Unísono + latencia de salida de Ableton + un buffer de
+  entrada + ajuste fino.
+- No funciona con video protegido (Netflix y similares: los cuadros salen
+  negros, la extensión los deja como están) ni si el reproductor pone en
+  pantalla completa el `<video>` solo en vez de su contenedor.
+
 ## Certificado (para que el navegador no avise)
 
 El navegador solo deja usar el reproductor de alta calidad y el micrófono en
@@ -219,6 +244,7 @@ crates/plugin   plugin VST3/CLAP (nih-plug + egui)
 crates/server   servidor (tokio + axum + str0m)
 crates/fuente   fuente de prueba: hace de plugin sin Ableton
 web/            página (se compila dentro del servidor)
+extension/      extensión de Chrome que retrasa el video (ver arriba)
 tests/          pruebas de la página (detector de ritmo)
 ```
 

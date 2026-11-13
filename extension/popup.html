@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; width: 290px; padding: 14px 16px 16px; background: #17181d; color: #e8e9ee;
+         font: 13px/1.45 system-ui, sans-serif; }
+  h1 { margin: 0 0 10px; font-size: 14px; font-weight: 650; }
+  #ms { font-size: 30px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  #ms small { font-size: 13px; font-weight: 500; color: #9a9ca8; }
+  #motivo { color: #9a9ca8; margin-bottom: 4px; }
+  #detalle { color: #6f7180; font-size: 11.5px; min-height: 16px; margin-bottom: 12px; }
+  .punto { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #666; margin-right: 6px; }
+  .punto.ok { background: #5fd38a; }
+  .modos { display: flex; gap: 0; margin-bottom: 14px; border: 1px solid #343642; border-radius: 8px; overflow: hidden; }
+  .modos label { flex: 1; text-align: center; padding: 6px 0; cursor: pointer; color: #b9bbc6; }
+  .modos input { display: none; }
+  .modos label:has(input:checked) { background: #2b6cb0; color: #fff; }
+  .fila { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; }
+  .fila b { font-weight: 550; }
+  .fila output { font-variant-numeric: tabular-nums; color: #b9bbc6; }
+  input[type=range] { width: 100%; margin: 6px 0 0; accent-color: #7cc4ff; }
+  .pasos { display: flex; gap: 6px; margin-top: 6px; }
+  .pasos button { flex: 1; background: #24262f; color: #e8e9ee; border: 1px solid #343642; border-radius: 6px;
+                  padding: 4px 0; cursor: pointer; font: inherit; }
+  .pasos button:hover { background: #2e3140; }
+  .nota { color: #6f7180; font-size: 11.5px; margin-top: 6px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+  <h1>Unísono · video en sincronía</h1>
+  <div id="ms">—</div>
+  <div id="motivo"><span class="punto" id="punto"></span><span id="motivoTxt">…</span></div>
+  <div id="detalle"></div>
+
+  <div class="modos">
+    <label><input type="radio" name="modo" value="auto">Automático</label>
+    <label><input type="radio" name="modo" value="manual">Fijo</label>
+    <label><input type="radio" name="modo" value="off">Apagado</label>
+  </div>
+
+  <div id="bloqueAuto">
+    <div class="fila"><b>Ajuste fino</b><output id="ajusteTxt"></output></div>
+    <input type="range" id="ajuste" min="-300" max="300" step="5">
+    <div class="pasos">
+      <button data-d="-10">−10</button><button data-d="-1">−1</button>
+      <button data-d="0">0</button>
+      <button data-d="1">+1</button><button data-d="10">+10</button>
+    </div>
+    <div class="nota">Si el video llega antes que el sonido, subilo; si llega después, bajalo.</div>
+  </div>
+
+  <div id="bloqueManual" hidden>
+    <div class="fila"><b>Retraso</b><output id="manualTxt"></output></div>
+    <input type="range" id="manual" min="0" max="3000" step="10">
+  </div>
+
+  <label class="fila" style="cursor:pointer">
+    <b>Retrasar también los subtítulos</b>
+    <input type="checkbox" id="subs">
+  </label>
+
+  <script src="popup.js"></script>
+</body>
+</html>
