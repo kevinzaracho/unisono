@@ -348,6 +348,7 @@ fn state_message(hub: &Hub, me: u64) -> serde_json::Value {
         "autoDelayMs": hub.auto.lock().unwrap().current_ms,
         "calib": hub.calibrating(),
         "warning": warning,
+        "song": hub.song.lock().unwrap().clone(),
         "serverUs": now_us(),
     })
 }

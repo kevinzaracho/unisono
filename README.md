@@ -105,6 +105,28 @@ retrasado). Si hay dos Unísono transmitiendo, se escucha el primero.
 - **Ajuste fino**: ±1 / ±10 ms o el slider. «Calibrar con el micrófono» lo
   hace sola.
 
+- **Tema que suena**: abajo a la izquierda, título, artista y tapa (estilo
+  Shazam), con link al tema. Si no lo conoce dice «Desconocido»; en silencio
+  no muestra nada.
+
+### Cómo sabe qué tema es
+
+El servidor (`crates/server/src/tema.rs`) toma cada ~25 s los últimos 10 s
+de audio, calcula su huella ahí mismo y le pregunta a Shazam por esa huella
+(unos pocos KB; el audio no sale de la compu). Solo consulta si hay alguien
+con la página abierta y no hay silencio. No usa cuenta ni clave.
+
+- No es un servicio oficial de Shazam (la huella y el pedido son un port de
+  [SongRec](https://github.com/marin-m/SongRec), GPL-3.0): si Shazam lo
+  cambia, deja de reconocer y el resto sigue igual.
+- Con música que no conoce, Shazam a veces devuelve un tema parecido
+  «acelerado» o «corrido de tono». Por eso una coincidencia exacta se muestra
+  enseguida y una no exacta recién cuando sale dos veces seguidas (un tema
+  conocido tocado a otra velocidad tarda un poco más en aparecer).
+- Al cambiar de tema, el anterior puede quedar hasta medio minuto.
+- `--sin-tema` lo apaga. `bin/unisono-servidor --reconocer tema.wav` prueba
+  el reconocimiento con un archivo.
+
 ## Luces
 
 En la página, **Luces** (al lado de Curva y Barras; es la vista con la que

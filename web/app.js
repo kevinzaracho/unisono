@@ -524,6 +524,7 @@ function connect() {
       if (m.state === 'closed' || m.state === 'failed') restartRtcSoon();
     } else if (m.type === 'state') {
       S.server = m;
+      renderSong(m.song);
       render();
     }
   };
@@ -926,6 +927,33 @@ function lightSnapshot(now) {
   // Sin audio reciente (o con el análisis atrás de lo que suena) no hay show.
   if (s === null || r.newest < 0 || s > r.newest || r.newest - s > r.rate * 5) return null;
   return r.snapshot(s);
+}
+
+// Tema que está sonando (lo averigua el servidor): null, {known:false} o
+// {known:true, title, artist, cover, url}.
+function renderSong(song) {
+  const key = JSON.stringify(song || null);
+  if (key === renderSong.key) return;
+  renderSong.key = key;
+  const box = $('song'), cover = $('song-cover');
+  box.hidden = !song;
+  if (!song) return;
+  box.classList.toggle('unknown', !song.known);
+  $('song-title').textContent = song.known ? song.title : 'Desconocido';
+  $('song-artist').textContent = song.known ? song.artist : '';
+  if (song.known && song.url) box.href = song.url;
+  else box.removeAttribute('href');
+  cover.hidden = !(song.known && song.cover);
+  if (!cover.hidden) {
+    cover.onerror = () => (cover.hidden = true);
+    cover.src = song.cover;
+  } else {
+    cover.removeAttribute('src');
+  }
+  // Que la entrada se vuelva a animar con cada tema nuevo.
+  box.style.animation = 'none';
+  void box.offsetWidth;
+  box.style.animation = '';
 }
 
 function analyzerFeed(now) {

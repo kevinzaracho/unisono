@@ -9,6 +9,7 @@ mod ingest;
 mod rtc;
 mod state;
 mod stun;
+mod tema;
 mod tls;
 mod tunnel;
 mod web;
@@ -25,6 +26,8 @@ const STUN_SERVERS: [&str; 2] = ["stun.l.google.com:19302", "stun.cloudflare.com
 struct Args {
     codec: u8,
     tunnel: bool,
+    song: bool,
+    recognize: Option<String>,
     ports: Ports,
 }
 
@@ -42,6 +45,8 @@ fn parse_args() -> Args {
     let mut args = Args {
         codec: CODEC_S24,
         tunnel: false,
+        song: true,
+        recognize: None,
         ports: Ports {
             http: HTTP_PORT,
             https: HTTPS_PORT,
@@ -60,6 +65,8 @@ fn parse_args() -> Args {
                 }
             }
             "--tunel" | "--tunnel" | "--internet" => args.tunnel = true,
+            "--sin-tema" => args.song = false,
+            "--reconocer" => args.recognize = it.next(),
             "--puertos" => {
                 if let Some(base) = it.next().and_then(|v| v.parse::<u16>().ok()) {
                     args.ports = Ports {
@@ -75,6 +82,8 @@ fn parse_args() -> Args {
                     "unisono-servidor [--tunel] [--16]\n\n  \
                      --tunel   publica la página por internet con cloudflared\n  \
                      --16      manda 16 bits en vez de 24 (la mitad de ancho de banda)\n  \
+                     --sin-tema  no averigua qué tema suena (no consulta a Shazam)\n  \
+                     --reconocer tema.wav  prueba el reconocimiento con un archivo y sale\n  \
                      --puertos N  usa N (HTTP), N+1 (HTTPS), N+2 (plugin) y N+3 (WebRTC)"
                 );
                 std::process::exit(0);
@@ -157,6 +166,9 @@ async fn main() {
 
 async fn run() -> anyhow::Result<()> {
     let args = parse_args();
+    if let Some(path) = &args.recognize {
+        return tema::recognize_file(path).await;
+    }
     let _ = rustls::crypto::ring::default_provider().install_default();
     str0m::crypto::from_feature_flags().install_process_default();
 
@@ -227,6 +239,9 @@ async fn run() -> anyhow::Result<()> {
     let https = axum_server::bind_rustls(https_addr, tls_config)
         .serve(app.into_make_service_with_connect_info::<SocketAddr>());
 
+    if args.song {
+        tokio::spawn(tema::run(hub.clone()));
+    }
     if args.tunnel {
         tokio::spawn(tunnel::run(hub.clone(), args.ports.http, tunnel::fixed(&tls::data_dir())));
     }

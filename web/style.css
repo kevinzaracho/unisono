@@ -150,6 +150,44 @@ main {
   color: var(--muted);
   pointer-events: none;
 }
+/* Tema que está sonando (abajo a la izquierda del canvas). */
+.song {
+  position: absolute;
+  left: 12px;
+  bottom: 32px;
+  max-width: min(420px, calc(100% - 24px));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px 6px 6px;
+  border-radius: 10px;
+  background: rgba(10, 11, 14, 0.6);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(8px);
+  color: var(--text);
+  text-decoration: none;
+  animation: song-in 0.5s ease;
+}
+.song[hidden] { display: none; }
+.song:not([href]) { pointer-events: none; }
+.song img, .song-note {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 6px;
+  object-fit: cover;
+  background: rgba(255, 255, 255, 0.06);
+}
+.song img[hidden], .song img:not([hidden]) + .song-note { display: none; }
+.song-note { display: grid; place-items: center; font-size: 20px; color: var(--muted); }
+.song-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.song-text b, .song-text span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.song-text b { font-size: 14px; font-weight: 600; }
+.song-text span { font-size: 12px; color: var(--muted); }
+.song-text span:empty { display: none; }
+.song.unknown .song-text b { color: var(--muted); font-weight: 500; }
+@keyframes song-in { from { opacity: 0; transform: translateY(6px); } }
+
 .hud-bpm { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; min-width: 64px; text-align: right; }
 .hud-beats { display: inline-flex; gap: 4px; }
 .hud-beats i {
@@ -354,4 +392,5 @@ input[type="range"] { accent-color: var(--accent); }
   .volume input, .who input { flex: 1; width: auto; }
   #analyzer, #lights { height: 260px; }
   .hud { top: auto; bottom: 10px; right: 10px; }
+  .song { bottom: 46px; }
 }

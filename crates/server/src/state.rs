@@ -105,6 +105,8 @@ pub struct Hub {
     pub rtc: mpsc::UnboundedSender<RtcCmd>,
     pub codec: u8,
     pub ice_servers: Vec<String>,
+    /// Tema que está sonando, como va en el mensaje de estado (ver `tema.rs`).
+    pub song: Mutex<serde_json::Value>,
 }
 
 impl Hub {
@@ -121,6 +123,7 @@ impl Hub {
             rtc,
             codec,
             ice_servers,
+            song: Mutex::new(serde_json::Value::Null),
         }
     }
 
