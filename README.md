@@ -96,6 +96,8 @@ retrasado). Si hay dos Unísono transmitiendo, se escucha el primero.
   como Pro-Q, retención de picos, medidores de salida; *Curva* o *Barras*.
   Pasando el mouse muestra frecuencia, nota y nivel. Lo que dibuja está
   atrasado lo mismo que la salida, así coincide con lo que se escucha.
+  Anda apenas se abre la página, sin apretar **Escuchar** (igual que Luces):
+  ahí dibuja el audio que llega por la red, en el punto que estaría sonando.
 - **Sincronía**: delay, error (lo que el reproductor está corrigiendo),
   margen (con cuánta anticipación llegan los paquetes), red, latencia de
   salida de esa compu, cortes y paquetes recuperados. El gráfico muestra los

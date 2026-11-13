@@ -621,7 +621,7 @@ async function startAudio() {
     const gain = ctx.createGain();
     gain.gain.value = S.volume;
     node.connect(gain).connect(ctx.destination);
-    S.analyzer = new Analyzer($('analyzer'), ctx, node, () => S.out.latencyMs);
+    S.analyzer.attach(ctx, node);
     S.ctx = ctx;
     S.node = node;
     S.gain = gain;
@@ -642,10 +642,6 @@ async function startAudio() {
   // iPhone: que suene aunque el interruptor de silencio esté puesto.
   try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
   keepAwake();
-  S.analyzer.start();
-  if (S.view !== 'lights') S.analyzer.setMode(S.view);
-  S.analyzer.setStereo(localStorage.getItem('unisono.stereo') !== '0');
-  S.analyzer.setPaused(S.view === 'lights');
   if ('mediaSession' in navigator) {
     navigator.mediaSession.metadata = new MediaMetadata({ title: 'Unísono', artist: 'En vivo desde Ableton' });
   }
@@ -900,6 +896,11 @@ function setupUi() {
     localStorage.setItem('unisono.stereo', on ? '1' : '0');
     if (S.analyzer) S.analyzer.setStereo(on);
   };
+  // El analizador anda desde que se abre la página: sin Escuchar dibuja el
+  // audio que llega por la red, en el punto que estaría sonando.
+  S.analyzer = new Analyzer($('analyzer'), () => S.out.latencyMs, analyzerFeed);
+  S.analyzer.setStereo(localStorage.getItem('unisono.stereo') !== '0');
+  S.analyzer.start();
   setView(localStorage.getItem('unisono.view') || 'lights');
   requestAnimationFrame(hudLoop);
   $('calibrate').onclick = runCalibration;
@@ -925,6 +926,13 @@ function lightSnapshot(now) {
   // Sin audio reciente (o con el análisis atrás de lo que suena) no hay show.
   if (s === null || r.newest < 0 || s > r.newest || r.newest - s > r.rate * 5) return null;
   return r.snapshot(s);
+}
+
+function analyzerFeed(now) {
+  const s = heardSample(now + DISPLAY_LAG_MS);
+  const r = S.rhythm;
+  if (s === null || r.newest < 0 || s > r.newest || r.newest - s > r.rate * 2) return null;
+  return { L: r.ringL, R: r.ringR, stamp: r.stamp, mask: r.mask, end: Math.round(s), rate: r.rate };
 }
 
 function setView(view) {

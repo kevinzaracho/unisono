@@ -31,7 +31,7 @@ const BEAT_BIAS_S = 0.008;
 // Cuadros que se espera para decidir si un golpe es un drop (~90 ms).
 const IMPACT_WAIT = 8;
 
-function makeFFT(n) {
+export function makeFFT(n) {
   const levels = Math.log2(n) | 0;
   const rev = new Uint32Array(n);
   for (let i = 0; i < n; i++) {

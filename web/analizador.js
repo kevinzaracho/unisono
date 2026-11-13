@@ -9,6 +9,13 @@
 // pareja), caída suave, retención de picos y medidores de salida. Lo que se
 // dibuja está atrasado lo mismo que la latencia de salida, así coincide con
 // lo que se escucha y no con lo que se está calculando.
+//
+// Tiene dos fuentes: mientras se está escuchando, la salida del reproductor
+// (AnalyserNode); si no (sin apretar Escuchar, o en pausa), el audio que
+// llega por la red, analizado acá con la misma ventana y escala, en el punto
+// que estaría sonando.
+
+import { makeFFT } from './ritmo.js';
 
 const F_MIN = 20;
 const F_MAX = 20000;
@@ -22,6 +29,25 @@ const HOLD_S = 1.2;
 const HOLD_FALL_DB_S = 20;
 const METER_W = 30;
 const SNAPSHOTS = 40;
+const FFT_SIZE = 8192;
+const BINS = FFT_SIZE / 2;
+
+// Lo mismo que hace AnalyserNode: ventana de Blackman, |X|/N y dB.
+const fft = makeFFT(FFT_SIZE);
+const blackman = Float32Array.from({ length: FFT_SIZE }, (_, i) => {
+  const x = (2 * Math.PI * i) / FFT_SIZE;
+  return 0.42 - 0.5 * Math.cos(x) + 0.08 * Math.cos(2 * x);
+});
+const fftRe = new Float32Array(FFT_SIZE), fftIm = new Float32Array(FFT_SIZE);
+
+function spectrumDb(out) {
+  fftIm.fill(0);
+  fft(fftRe, fftIm);
+  for (let k = 0; k < BINS; k++) {
+    const m = Math.hypot(fftRe[k], fftIm[k]) / FFT_SIZE;
+    out[k] = 20 * Math.log10(m + 1e-12);
+  }
+}
 
 const FREQ_LABELS = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000];
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
@@ -37,14 +63,55 @@ function noteName(f) {
 }
 
 export class Analyzer {
-  constructor(canvas, ctx, source, getLatencyMs) {
+  // `feed(now)` da el audio de la red que estaría sonando en `now`:
+  // { L, R, stamp, mask, end, rate } (anillos del detector de ritmo; `end` es
+  // la muestra que suena) o null si no hay.
+  constructor(canvas, getLatencyMs, feed) {
     this.canvas = canvas;
-    this.ctx = ctx;
+    this.ctx = null;
     this.getLatencyMs = getLatencyMs;
+    this.feed = feed;
+    this.rate = 48000;
     this.mode = 'curve';
+    this.stereo = true;
+    this.corr = 1;
+    this.width = 0;
 
+    this.snaps = Array.from({ length: SNAPSHOTS }, () => ({
+      t: -Infinity,
+      ok: false,
+      rate: 48000,
+      spec: new Float32Array(BINS),
+      side: new Float32Array(BINS),
+      tdL: new Float32Array(1024),
+      tdR: new Float32Array(1024),
+      peak: [0, 0],
+      rms: [0, 0],
+    }));
+    this.snapIdx = 0;
+
+    this.meter = [
+      { peak: -120, rms: -120, hold: -120, holdT: 0 },
+      { peak: -120, rms: -120, hold: -120, holdT: 0 },
+    ];
+    this.hover = null;
+    this.raf = 0;
+    this.last = 0;
+    this.layout();
+    new ResizeObserver(() => this.layout()).observe(canvas);
+    canvas.addEventListener('pointermove', (e) => {
+      const r = canvas.getBoundingClientRect();
+      this.hover = { x: e.clientX - r.left, y: e.clientY - r.top };
+    });
+    canvas.addEventListener('pointerleave', () => (this.hover = null));
+  }
+
+  // Conecta la salida del reproductor: mientras el contexto corre, se
+  // analiza eso (lo que de verdad suena).
+  attach(ctx, source) {
+    this.ctx = ctx;
     this.an = ctx.createAnalyser();
-    this.an.fftSize = 8192;
+    this.an.fftSize = FFT_SIZE;
     this.an.smoothingTimeConstant = 0;
     this.an.minDecibels = -160;
     this.an.maxDecibels = 0;
@@ -67,41 +134,11 @@ export class Analyzer {
     gl.connect(side);
     gr.connect(side);
     this.anSide = ctx.createAnalyser();
-    this.anSide.fftSize = 8192;
+    this.anSide.fftSize = FFT_SIZE;
     this.anSide.smoothingTimeConstant = 0;
     this.anSide.minDecibels = -160;
     this.anSide.maxDecibels = 0;
     side.connect(this.anSide);
-    this.stereo = true;
-    this.corr = 1;
-    this.width = 0;
-
-    const bins = this.an.frequencyBinCount;
-    this.snaps = Array.from({ length: SNAPSHOTS }, () => ({
-      t: -Infinity,
-      spec: new Float32Array(bins),
-      side: new Float32Array(bins),
-      tdL: new Float32Array(1024),
-      tdR: new Float32Array(1024),
-      peak: [0, 0],
-      rms: [0, 0],
-    }));
-    this.snapIdx = 0;
-
-    this.meter = [
-      { peak: -120, rms: -120, hold: -120, holdT: 0 },
-      { peak: -120, rms: -120, hold: -120, holdT: 0 },
-    ];
-    this.hover = null;
-    this.raf = 0;
-    this.last = 0;
-    this.layout();
-    new ResizeObserver(() => this.layout()).observe(canvas);
-    canvas.addEventListener('pointermove', (e) => {
-      const r = canvas.getBoundingClientRect();
-      this.hover = { x: e.clientX - r.left, y: e.clientY - r.top };
-    });
-    canvas.addEventListener('pointerleave', () => (this.hover = null));
   }
 
   setMode(mode) {
@@ -135,8 +172,8 @@ export class Analyzer {
     this.plotW = w - METER_W - 34;
     this.plotH = h - 22;
 
-    const binHz = this.ctx.sampleRate / this.an.fftSize;
-    const nb = this.an.frequencyBinCount;
+    const binHz = this.rate / FFT_SIZE;
+    const nb = BINS;
     const bands = [];
     if (this.mode === 'bars') {
       // Bandas de 1/6 de octava.
@@ -236,6 +273,20 @@ export class Analyzer {
   capture(now) {
     const snap = this.snaps[this.snapIdx];
     this.snapIdx = (this.snapIdx + 1) % SNAPSHOTS;
+    if (this.ctx && this.ctx.state === 'running') {
+      this.captureLive(snap, now);
+    } else {
+      const f = this.feed ? this.feed(now) : null;
+      snap.ok = !!f;
+      // Ya está en el punto que suena: no hay latencia que esperar.
+      snap.t = now;
+      if (f) this.captureFeed(snap, f);
+    }
+  }
+
+  captureLive(snap, now) {
+    snap.ok = true;
+    snap.rate = this.ctx.sampleRate;
     this.an.getFloatFrequencyData(snap.spec);
     if (this.stereo) this.anSide.getFloatFrequencyData(snap.side);
     for (let c = 0; c < 2; c++) {
@@ -253,6 +304,39 @@ export class Analyzer {
     // Lo que el analizador ve ahora va a sonar dentro de la latencia de salida.
     const lat = Math.max(0, Math.min(1500, this.getLatencyMs() || 0));
     snap.t = now + lat;
+  }
+
+  captureFeed(snap, f) {
+    const { L, R, stamp, mask } = f;
+    const start = f.end - FFT_SIZE;
+    snap.rate = f.rate;
+    // Mid = (L + R) / 2, como la mezcla a mono de AnalyserNode.
+    for (let i = 0; i < FFT_SIZE; i++) {
+      const s = start + i, idx = s & mask;
+      fftRe[i] = stamp[idx] === s ? (L[idx] + R[idx]) * 0.5 * blackman[i] : 0;
+    }
+    spectrumDb(snap.spec);
+    if (this.stereo) {
+      for (let i = 0; i < FFT_SIZE; i++) {
+        const s = start + i, idx = s & mask;
+        fftRe[i] = stamp[idx] === s ? (L[idx] - R[idx]) * 0.5 * blackman[i] : 0;
+      }
+      spectrumDb(snap.side);
+    }
+    for (let c = 0; c < 2; c++) {
+      const ring = c === 0 ? L : R, td = c === 0 ? snap.tdL : snap.tdR;
+      let peak = 0, sum = 0;
+      for (let i = 0; i < 2048; i++) {
+        const s = f.end - 2048 + i, idx = s & mask;
+        const v = stamp[idx] === s ? ring[idx] : 0;
+        if (i >= 1024) td[i - 1024] = v;
+        const a = Math.abs(v);
+        if (a > peak) peak = a;
+        sum += v * v;
+      }
+      snap.peak[c] = peak;
+      snap.rms[c] = Math.sqrt(sum / 2048);
+    }
   }
 
   pick(now) {
@@ -274,7 +358,12 @@ export class Analyzer {
     this.last = now;
     this.capture(now);
     const snap = this.pick(now);
-    const running = this.ctx.state === 'running';
+    const running = !!snap && snap.ok;
+    if (running && snap.rate !== this.rate) {
+      // Otra frecuencia de muestreo: cambian los bins de cada banda.
+      this.rate = snap.rate;
+      this.layout();
+    }
 
     // Nivel objetivo de cada banda.
     const bands = this.bands;
@@ -354,8 +443,8 @@ export class Analyzer {
   updateMeters(snap, now, dt) {
     for (let c = 0; c < 2; c++) {
       const m = this.meter[c];
-      const pk = snap ? 20 * Math.log10(snap.peak[c] + 1e-9) : -120;
-      const rms = snap ? 20 * Math.log10(snap.rms[c] + 1e-9) : -120;
+      const pk = snap && snap.ok ? 20 * Math.log10(snap.peak[c] + 1e-9) : -120;
+      const rms = snap && snap.ok ? 20 * Math.log10(snap.rms[c] + 1e-9) : -120;
       m.peak = pk > m.peak ? pk : Math.max(pk, m.peak - 26 * dt);
       m.rms = rms > m.rms ? m.rms + (rms - m.rms) * 0.5 : Math.max(rms, m.rms - 20 * dt);
       if (pk >= m.hold) {
@@ -478,7 +567,7 @@ export class Analyzer {
     g.textAlign = 'center';
     g.fillText('L', cx - size * 0.38, cy - size * 0.38);
     g.fillText('R', cx + size * 0.38, cy - size * 0.38);
-    if (snap) {
+    if (snap && snap.ok) {
       let peak = 0.02;
       for (let i = 0; i < 1024; i++) peak = Math.max(peak, Math.abs(snap.tdL[i]), Math.abs(snap.tdR[i]));
       const scale = (size * 0.42) / peak;
