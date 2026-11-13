@@ -105,7 +105,8 @@ retrasado). Si hay dos Unísono transmitiendo, se escucha el primero.
 
 ## Luces
 
-En la página, **Luces** (al lado de Curva y Barras) muestra un show que sigue
+En la página, **Luces** (al lado de Curva y Barras; es la vista con la que
+arranca la primera vez) muestra un show que sigue
 el ritmo de lo que está sonando. Funciona aunque esa compu no esté
 reproduciendo (por ejemplo, para mirarlo mientras escuchás desde Ableton) y
 con ⛶ ocupa toda la pantalla (en el celu, toda la ventana: dejalo apoyado y
@@ -128,8 +129,8 @@ es una lámpara).
   cambia la paleta con un destello; los cambios caen en el 1 del compás (o
   justo en el golpe, en un drop).
 - **Destellos**: flashes blancos en los drops, como mucho uno cada dos
-  beats. Viene apagado; si alguien es sensible a las luces intermitentes,
-  dejalo así.
+  beats. Viene prendido; si alguien es sensible a las luces intermitentes,
+  se apaga con **Destellos**.
 
 Cómo detecta el ritmo (`web/ritmo.js`): analiza el audio apenas llega, que
 es *antes* de que suene (el margen del delay), así que cada golpe se conoce

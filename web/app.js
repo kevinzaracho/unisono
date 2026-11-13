@@ -883,7 +883,7 @@ function setupUi() {
     b.onclick = () => setView(b.dataset.view);
   }
   const strobe = $('strobe');
-  const strobeOn = localStorage.getItem('unisono.strobe') === '1';
+  const strobeOn = localStorage.getItem('unisono.strobe') !== '0';
   strobe.classList.toggle('on', strobeOn);
   strobe.onclick = () => {
     const on = !strobe.classList.contains('on');
@@ -900,7 +900,7 @@ function setupUi() {
     localStorage.setItem('unisono.stereo', on ? '1' : '0');
     if (S.analyzer) S.analyzer.setStereo(on);
   };
-  setView(localStorage.getItem('unisono.view') || 'curve');
+  setView(localStorage.getItem('unisono.view') || 'lights');
   requestAnimationFrame(hudLoop);
   $('calibrate').onclick = runCalibration;
   if (!window.isSecureContext) showInsecure();
@@ -941,7 +941,7 @@ function setView(view) {
       const hud = { bpm: $('hud-bpm'), dots: [...document.querySelectorAll('.hud-beats i')], state: $('hud-state') };
       try {
         S.lights = new LightShow($('lights'), hud);
-        S.lights.strobe = localStorage.getItem('unisono.strobe') === '1';
+        S.lights.strobe = localStorage.getItem('unisono.strobe') !== '0';
       } catch (e) {
         console.warn('Sin luces:', e);
         return;
